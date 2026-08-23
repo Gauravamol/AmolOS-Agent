@@ -48,3 +48,28 @@ Stage Summary:
 - Admin: admin / AmolAdmin!2026. Screenshots in download/ (campaigns-modes, ai-campaign-detail, original-strategy-llm, hybrid-campaign).
 - Known honest gaps: strategy generation requires LLM (REQUIRES_EXTERNAL_SERVICE without one); asset import/generation is Phase 4 (plans reference it, never faked); audience insights INSUFFICIENT_DATA until analytics phase.
 - Next: Phase 4 — content generation and asset pipeline (ImageProvider/VideoProvider, asset storage, technical validation, provenance, regeneration, cost control).
+
+---
+Task ID: 3
+Agent: main (Super Z)
+Task: Phase 4 — Campaign Research + Resource Intelligence + Creator Example Analysis + Asset Intelligence + Content Generation (per Phase 4 Master Execution Directive).
+
+Work Log:
+- INSPECT: verified environment capabilities — ffmpeg/ffprobe present; Z.AI SDK exposes REAL images.generations, video.generations+async.result, chat.completions.createVision (vision/OCR), audio.asr. Phase 3 gap analysis done.
+- Built @amolos/research: CampaignResearchAgent (evidence-classified report), ResourceDiscovery (URL extraction + 14 resource types + provenance), creator-example analysis + CampaignPatternEngine (OBSERVED/INFERRED/UNKNOWN separation), benchmark, effort analysis, WhopCampaignResearchProvider (honest: 6/7 capabilities UNSUPPORTED — no public endpoints).
+- Asset intelligence: sha256, pure-JS image dimension parsing, dHash perceptual hash + duplicate detection (EXACT/NEAR), ffprobe video inspection (real — tested against a generated video).
+- Media providers: ZAIImageProvider (REAL generation; magic-byte format sniffing — SDK returns JPEG), ZAIVideoProvider (async job+poll), ZaiVisionAnalyzer (REAL OCR/visual inspection), MediaProviderRegistry (zero-cost-first).
+- Self-evaluation engine: technical+vision+compliance → PASS/REVISE/REGENERATE/HUMAN_ACTION_REQUIRED. Generation workflow with bounded retries (3).
+- Postmortem + learning hypothesis models (conservative: single post never proves).
+- DB migration 0002 (4 new tables + asset columns); 3 new agent jobs (campaign_research, content_generation, content_self_evaluation) chained: compilation → research → (strategy) → generation → self-eval.
+- Dashboard: /campaigns/[id]/research report page (capability audit, resources, examples, patterns, inferences, unknowns, recommendations with WHY+EVIDENCE), research strip, /content/self-evaluation + postmortems + learning.
+- Live pipeline bugs found & fixed: LLM JSON defect (unquoted hashtag tokens) → repairJson in core; durationSeconds=0 normalization; strategy→generation chaining; vision module wrapper bug (returned chat.completions instead of {completions}).
+- Gates: 183/183 tests, typecheck, lint, build — all green. Committed phase-4-campaign-research-and-content-generation.
+- LIVE E2E: AI-image campaign → research recommends AI_GENERATED_CONTENT → human approve → real glm-4-plus strategy (PASS) → REAL Z.AI image generated (92KB JPEG, checksum, provenance) → REAL vision self-evaluation (PASS, technical 100/visual 90/brand 90/overall 85) → postmortem + hypothesis registered.
+
+Stage Summary:
+- Whop capabilities actually supported: NONE for research (6 UNSUPPORTED + metadata REQUIRES_CREDENTIALS) — verified against docs.whop.com; never fabricated.
+- Real verified providers: Z.AI LLM (glm-4-plus strategy generation), Z.AI image generation (live, 92KB asset in storage/content/), Z.AI vision (live self-evaluation), ffprobe (local).
+- Generated asset: download/generated-lumen-lamp.jpg; screenshots: research-report.png, ai-campaign-full-pipeline.png.
+- Honest gaps: video generation provider verified as code+tests but not exercised live (long-running); JPEG perceptual hash unsupported (checksum-only near-dup for JPEG); postmortems INSUFFICIENT_DATA until analytics phase.
+- Next: Phase 5 — publishing & submissions (YouTube/Instagram OAuth, platform adapters, submission workflow).
