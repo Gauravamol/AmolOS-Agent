@@ -1,0 +1,16 @@
+{
+  "name": "@amolos/agent",
+  "version": "0.1.0",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "start": "tsx src/main.ts"
+  },
+  "dependencies": {
+    "@amolos/config": "*",
+    "@amolos/core": "*",
+    "@amolos/db": "*",
+    "@amolos/integrations": "*",
+    "@amolos/security": "*"
+  }
+}

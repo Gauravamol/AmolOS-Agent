@@ -1,0 +1,28 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "lib": ["ES2022"],
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "noImplicitOverride": true,
+    "exactOptionalPropertyTypes": false,
+    "esModuleInterop": true,
+    "skipLibCheck": true,
+    "forceConsistentCasingInFileNames": true,
+    "resolveJsonModule": true,
+    "isolatedModules": true,
+    "noEmit": true,
+    "baseUrl": ".",
+    "paths": {
+      "@amolos/core": ["packages/core/src/index.ts"],
+      "@amolos/db": ["packages/db/src/index.ts"],
+      "@amolos/security": ["packages/security/src/index.ts"],
+      "@amolos/integrations": ["packages/integrations/src/index.ts"],
+      "@amolos/config": ["packages/config/src/index.ts"]
+    }
+  },
+  "include": ["packages/**/*", "apps/agent/**/*", "scripts/**/*", "tests/**/*"],
+  "exclude": ["node_modules", "apps/dashboard", "**/*.test.ts"]
+}
