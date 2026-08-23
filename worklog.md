@@ -25,3 +25,26 @@ Stage Summary:
 - Screenshots: download/dashboard-overview.png, campaigns-list.png, campaign-detail.png, logs-page.png, dashboard-mobile.png.
 - Verified statuses: manual source READY; whop REQUIRES_CREDENTIALS (discovery honestly unsupported); gmail REQUIRES_CREDENTIALS; youtube/instagram/zai REQUIRES_CREDENTIALS; LLM Phase 3.
 - Next phases per directive: Phase 3 (Z.AI/Ollama LLM adapter + content planning), Phase 4 (generation), Phase 5–6 (publishing/submissions + OAuth), Phase 7 (analytics), Phase 8+ (autonomy levels), Phase 10 (hardening).
+
+---
+Task ID: 2
+Agent: main (Super Z)
+Task: Phase 3 — Autonomous Content Intelligence, Campaign Requirement Compilation & Content Operations (per Phase 3 Master Execution Directive).
+
+Work Log:
+- INSPECT: reviewed Phase 2 state (62 tests green, 2 commits); loaded LLM skill (Z.AI SDK: ZAI.create() → chat.completions.create, backend-only).
+- Built @amolos/content package (14 modules): ContentRequirements tri-state model (booleans never collapsed; null=UNKNOWN), deterministic signal extraction (campaign text = DATA), RequirementCompiler with per-field evidence, ContentModeClassifier (deterministic priority; LLM assist restricted: fill-only-UNKNOWN, candidate-modes-only, verbatim-quote validation), conflict/ambiguity detectors (RULE_CONFLICT/RULE_AMBIGUITY → HUMAN_ACTION_REQUIRED), ExecutionPlanBuilder (7 modes × canonical workflows; generation gating with defensive AI-prohibition check), ContentStrategyEngine/ComplianceEngine/ContentQualityScorer, Meme/Story/Organic engines, priority/capacity/daily-planner.
+- LLM layer: ZAIProvider (SDK mode live: glm-4-plus zero-cost in sandbox; HTTP Bearer mode for production keys), OllamaProvider (text-only fallback, honest health), LlmRegistry, LlmExecutor (Zod-validate/retry/record) + engine recorders (prompt versions stored).
+- DB migration 0001: 12 Phase 3 tables; 5 new repos wired into Repos container.
+- Agent: requirement_compilation job chained from campaign_scoring (+ backfill scan), content_planning scan every 60s (plans only ACTIVE campaigns per plan requirements; PROVIDED/NO_CONTENT/REPOST never generate), daily_planning; 9 new event types.
+- Dashboard: campaign detail (content mode panel, tri-state matrix, evidence table, conflicts, execution plan, strategy, compliance), human Approve/Join/Pause buttons (autonomy level 2), content-mode column, /content hub + 6 sub-pages, capacity+planner settings.
+- Fixed during testing: 10+ signal pattern gaps (found by the test matrix), NO_CONTENT classifier strictness (actionOnly flag), LLM merge rule bug (LLM could override confident deterministic mode — now impossible), disclosure regex \b-before-# bug, ambiguity-blocking enforcement, §25 recording gap (strategy/classification calls now recorded).
+- Gates: 160/160 tests, typecheck, lint, build — all green. Committed `phase-3-content-intelligence`.
+- Browser E2E (live): PROVIDED_CONTENT (no generation, "do NOT generate" action), AI_GENERATED_CONTENT (generation required · REQUIRES_EXTERNAL_SERVICE), ORIGINAL_CONTENT (REVIEW 64/100 → human Approve → ACTIVE → real glm-4-plus strategy: DRAFT, compliance PASS, quality 82-87, self-repaired on attempt 2 once, prompt-versioned execution log), HYBRID (dual asset tracks + provenance note).
+
+Stage Summary:
+- The system now answers "what does this campaign require me to publish?" before any content work; generation is invoked only when required and never when prohibited.
+- Live LLM: Z.AI SDK session (FREE_WITH_LIMITS, glm-4-plus) — real strategy generation verified end-to-end with human approval gate.
+- Admin: admin / AmolAdmin!2026. Screenshots in download/ (campaigns-modes, ai-campaign-detail, original-strategy-llm, hybrid-campaign).
+- Known honest gaps: strategy generation requires LLM (REQUIRES_EXTERNAL_SERVICE without one); asset import/generation is Phase 4 (plans reference it, never faked); audience insights INSUFFICIENT_DATA until analytics phase.
+- Next: Phase 4 — content generation and asset pipeline (ImageProvider/VideoProvider, asset storage, technical validation, provenance, regeneration, cost control).
