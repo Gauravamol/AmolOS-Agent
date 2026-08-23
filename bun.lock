@@ -25,6 +25,7 @@
         "@amolos/db": "*",
         "@amolos/integrations": "*",
         "@amolos/intelligence": "*",
+        "@amolos/research": "*",
         "@amolos/security": "*",
       },
     },
@@ -37,6 +38,7 @@
         "@amolos/core": "*",
         "@amolos/db": "*",
         "@amolos/integrations": "*",
+        "@amolos/research": "*",
         "@amolos/security": "*",
         "next": "^15.1.0",
         "react": "^19.0.0",
@@ -73,6 +75,7 @@
       "dependencies": {
         "@amolos/content": "*",
         "@amolos/core": "*",
+        "@amolos/research": "*",
         "@amolos/security": "*",
         "better-sqlite3": "^12.0.0",
         "drizzle-orm": "^0.44.0",
@@ -85,7 +88,9 @@
       "name": "@amolos/integrations",
       "version": "0.1.0",
       "dependencies": {
+        "@amolos/content": "*",
         "@amolos/core": "*",
+        "@amolos/research": "*",
         "z-ai-web-dev-sdk": "^0.0.18",
         "zod": "^3.23.0",
       },
@@ -95,6 +100,15 @@
       "version": "0.1.0",
       "dependencies": {
         "@amolos/core": "*",
+      },
+    },
+    "packages/research": {
+      "name": "@amolos/research",
+      "version": "0.1.0",
+      "dependencies": {
+        "@amolos/content": "*",
+        "@amolos/core": "*",
+        "zod": "^3.23.0",
       },
     },
     "packages/security": {
@@ -118,6 +132,8 @@
     "@amolos/integrations": ["@amolos/integrations@workspace:packages/integrations"],
 
     "@amolos/intelligence": ["@amolos/intelligence@workspace:packages/intelligence"],
+
+    "@amolos/research": ["@amolos/research@workspace:packages/research"],
 
     "@amolos/security": ["@amolos/security@workspace:packages/security"],
 

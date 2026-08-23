@@ -43,6 +43,15 @@ export {
   type LlmExecutionRow,
   type LlmExecutionRecord,
 } from "./observability-content.js";
+export {
+  ResearchRepo,
+  SelfEvaluationRepo,
+  LearningRepo,
+  type ResearchReportRow,
+  type SelfEvaluationRow,
+  type PostmortemRow,
+  type LearningHypothesisRow,
+} from "./research.js";
 
 /** Convenience container wiring all repositories to one database handle. */
 import type { DbHandle } from "./client.js";
@@ -55,6 +64,7 @@ import { SettingsRepo } from "./settings.js";
 import { RequirementsRepo, ExecutionPlanRepo } from "./requirements.js";
 import { ContentRepo } from "./content.js";
 import { AudienceRepo, LlmExecutionRepo } from "./observability-content.js";
+import { ResearchRepo, SelfEvaluationRepo, LearningRepo } from "./research.js";
 import { StateMachineService } from "@amolos/core";
 import { createStateMachineStore } from "./state-machine-store.js";
 
@@ -73,6 +83,9 @@ export interface Repos {
   content: ContentRepo;
   audience: AudienceRepo;
   llmExecutions: LlmExecutionRepo;
+  research: ResearchRepo;
+  selfEvaluations: SelfEvaluationRepo;
+  learning: LearningRepo;
 }
 
 export function createRepos(handle: DbHandle): Repos {
@@ -93,5 +106,8 @@ export function createRepos(handle: DbHandle): Repos {
     content: new ContentRepo(handle.db),
     audience: new AudienceRepo(handle.db),
     llmExecutions: new LlmExecutionRepo(handle.db),
+    research: new ResearchRepo(handle.db),
+    selfEvaluations: new SelfEvaluationRepo(handle.db),
+    learning: new LearningRepo(handle.db),
   };
 }

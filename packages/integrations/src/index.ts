@@ -13,3 +13,33 @@ export {
   type ExecuteOptions,
   type ExecuteResult,
 } from "./llm/executor.js";
+
+export {
+  ZAIImageProvider,
+  ZAI_IMAGE_SIZES,
+  type ZaiImageProviderOptions,
+} from "./media/zai-image-provider.js";
+export { ZAIVideoProvider, type ZaiVideoProviderOptions } from "./media/zai-video-provider.js";
+export {
+  ZaiVisionAnalyzer,
+  OCR_RESULT_VERSION,
+  VISUAL_INSPECTION_VERSION,
+  type OcrResult,
+  type VisualInspection,
+} from "./media/zai-vision-analyzer.js";
+export {
+  MediaProviderRegistry,
+  buildProviderStack,
+  type MediaRegistryOptions,
+} from "./media/registry.js";
+export {
+  UnavailableMediaProvider,
+  type ImageProvider,
+  type VideoProvider,
+  type ImageGenerationRequest,
+  type ImageGenerationResult,
+  type VideoGenerationRequest,
+  type VideoGenerationResult,
+  type MediaProviderCapabilities,
+  type MediaCapability,
+} from "./media/providers.js";

@@ -9,6 +9,7 @@ const nextConfig: NextConfig = {
     "@amolos/config",
     "@amolos/intelligence",
     "@amolos/content",
+    "@amolos/research",
     "@amolos/core",
     "@amolos/db",
     "@amolos/integrations",

@@ -15,6 +15,13 @@
       "when": 1787517117725,
       "tag": "0001_marvelous_liz_osborn",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1787519946540,
+      "tag": "0002_wandering_warlock",
+      "breakpoints": true
     }
   ]
 }

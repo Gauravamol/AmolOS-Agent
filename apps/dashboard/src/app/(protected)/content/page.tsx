@@ -7,9 +7,12 @@ const SUB_PAGES: Array<[string, string, string]> = [
   ["/content/strategy", "Strategy", "Content strategies drafted by the agent (only where required)"],
   ["/content/calendar", "Calendar", "Persistent content calendar with statuses"],
   ["/content/ideas", "Ideas", "Meme / story / organic content ideas"],
-  ["/content/assets", "Assets", "Content assets with full provenance"],
+  ["/content/assets", "Assets", "Content assets with full provenance, checksums & duplicate detection"],
   ["/content/executions", "Executions", "LLM executions, providers, prompt versions & costs"],
   ["/content/compliance", "Compliance", "Compliance checks with explanations"],
+  ["/content/self-evaluation", "Self-Evaluation", "Pre-publication technical + vision + compliance inspection"],
+  ["/content/postmortems", "Postmortems", "Expected vs actual results (INSUFFICIENT_DATA until analytics)"],
+  ["/content/learning", "Learning", "Conservative learning hypotheses"],
 ];
 
 export default async function ContentPage() {

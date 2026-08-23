@@ -34,10 +34,11 @@ describe("campaign intake pipeline (agent integration)", () => {
     });
 
     const scheduler = new Scheduler(db.repos, createJobHandlers(), { workerId: "test-worker" });
-    // One tick runs intake, the chained scoring AND requirement compilation.
+    // One tick runs intake, chained scoring, requirement compilation AND
+    // campaign research (the Phase 4 chain).
     const { claimed, executed } = await scheduler.tick();
-    expect(claimed).toBe(3);
-    expect(executed).toBe(3);
+    expect(claimed).toBe(4);
+    expect(executed).toBe(4);
 
     const after = db.repos.campaigns.getById(campaign.id);
     expect(["ANALYZING", "CANDIDATE", "PAUSED"]).toContain(after?.status);

@@ -6,6 +6,8 @@
   "dependencies": {
     "@amolos/core": "*",
     "zod": "^3.23.0",
-    "z-ai-web-dev-sdk": "^0.0.18"
+    "z-ai-web-dev-sdk": "^0.0.18",
+    "@amolos/content": "*",
+    "@amolos/research": "*"
   }
 }

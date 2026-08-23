@@ -104,3 +104,33 @@ export {
   type IdeaSource,
   type ContentAssetProvenance,
 } from "./models.js";
+
+export {
+  sha256File,
+  sha256Path,
+  inspectImage,
+  dhash,
+  hammingDistanceHex,
+  detectDuplicate,
+  inspectVideo,
+  type ImageInfo,
+  type VideoInfo,
+  type DuplicateVerdict,
+} from "./asset-intelligence.js";
+export {
+  ContentSelfEvaluator,
+  SELF_EVALUATION_VERSION,
+  MAX_REVISION_ATTEMPTS,
+  type SelfEvaluationInput,
+  type SelfEvaluationIssue,
+  type ContentSelfEvaluation,
+  type VisionAnalyzerPort,
+} from "./self-evaluation.js";
+export {
+  ContentGenerationWorkflow,
+  MAX_GENERATION_RETRIES,
+  type GenerationOutcome,
+  type GenerationAttempt,
+  type GenerationPromptSource,
+} from "./generation.js";
+export type { ImageProvider, VideoProvider } from "./generation-types.js";

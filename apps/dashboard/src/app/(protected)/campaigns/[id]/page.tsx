@@ -4,6 +4,26 @@ import { getRepos } from "@/lib/repos";
 import { CONTENT_MODE_LABELS, type ContentMode } from "@amolos/content";
 import CampaignActions from "./campaign-actions";
 
+async function ResearchStrip({ campaignId }: { campaignId: string }) {
+  const repos = getRepos();
+  const report = repos.research.getByCampaignId(campaignId);
+  if (!report) return null;
+  return (
+    <div className="panel">
+      <h3>
+        Research <span className={`badge ${report.researchStatus === "COMPLETED" ? "ok" : "warn"}`}>{report.researchStatus}</span>
+        <span className="badge" style={{ marginLeft: 8 }}>confidence {report.confidence}%</span>
+        {report.recommendedMode && <span className="badge" style={{ marginLeft: 8 }}>recommends: {report.recommendedMode}</span>}
+        <Link href={`/campaigns/${campaignId}/research`} style={{ marginLeft: 10, fontSize: 13 }}>full report →</Link>
+      </h3>
+      <p style={{ margin: 0, color: "var(--muted)", fontSize: 13 }}>
+        {(JSON.parse(report.observations) as string[]).slice(0, 2).join(" ")}
+        {(JSON.parse(report.unknowns) as string[]).length > 0 ? ` Unknowns: ${(JSON.parse(report.unknowns) as string[]).length}.` : ""}
+      </p>
+    </div>
+  );
+}
+
 export const dynamic = "force-dynamic";
 
 const EVIDENCE_CLASS: Record<string, string> = {
@@ -84,7 +104,7 @@ export default async function CampaignDetailPage({ params }: { params: Promise<{
 
   return (
     <div>
-      <h1>{campaign.name}</h1>
+      <h1>{campaign.name} <Link href={`/campaigns/${id}/research`} className="badge">Research →</Link></h1>
 
       <div className="panel">
         <table>
@@ -114,6 +134,8 @@ export default async function CampaignDetailPage({ params }: { params: Promise<{
           <div className="empty">No decision yet — the scoring engine records JOIN/SKIP/REVIEW once the agent processes this campaign.</div>
         )}
       </div>
+
+      <ResearchStrip campaignId={id} />
 
       {reqRow && (
         <div className="panel">

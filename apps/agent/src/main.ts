@@ -1,6 +1,6 @@
 import { openDatabase, createRepos } from "@amolos/db";
 import { loadEnv } from "@amolos/config";
-import { createLlmRegistry } from "@amolos/integrations";
+import { createLlmRegistry, MediaProviderRegistry, ZaiVisionAnalyzer } from "@amolos/integrations";
 import { Scheduler } from "./scheduler.js";
 import { createJobHandlers } from "./jobs.js";
 import { redactString } from "@amolos/security";
@@ -20,7 +20,10 @@ const llm = createLlmRegistry({
   ollamaModel: env.OLLAMA_MODEL,
 });
 
-const scheduler = new Scheduler(repos, createJobHandlers({ llm }));
+// Phase 4 media stack: real Z.AI image/video generation + vision analysis.
+const media = new MediaProviderRegistry();
+const vision = new ZaiVisionAnalyzer();
+const scheduler = new Scheduler(repos, createJobHandlers({ llm, media, vision }));
 
 const recovered = scheduler.startupRecovery();
 if (recovered > 0) {
@@ -64,6 +67,19 @@ llm
     console.log(`[agent] LLM primary (zai): ${h.healthy ? "healthy" : "unavailable"} — ${h.detail}`);
   })
   .catch(() => console.log("[agent] LLM primary (zai): unavailable"));
+
+// Honest startup status of the media stack (§47 final report inputs).
+void media
+  .selectImageProvider()
+  ?.health()
+  .then((h) => console.log(`[agent] image provider: ${h.healthy ? "healthy" : "unavailable"} — ${h.detail}`))
+  .catch(() => console.log("[agent] image provider: unavailable"));
+try {
+  const vi = vision.info();
+  console.log(`[agent] vision analyzer: ${vi.status} — ${vi.statusReason}`);
+} catch {
+  console.log("[agent] vision analyzer: unavailable");
+}
 
 async function scheduleRecurring(): Promise<void> {
   setInterval(() => {

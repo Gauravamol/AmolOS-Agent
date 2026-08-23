@@ -34,6 +34,9 @@ export type AutonomyLevel = (typeof AUTONOMY_LEVELS)[number];
 
 export const SCHEDULER_JOB_TYPES = [
   "requirement_compilation",
+  "campaign_research",
+  "content_generation",
+  "content_self_evaluation",
   "daily_planning",
   "campaign_discovery",
   "campaign_refresh",

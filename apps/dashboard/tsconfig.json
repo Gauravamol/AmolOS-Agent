@@ -22,7 +22,8 @@
       "@amolos/integrations": ["../../packages/integrations/src/index.ts"],
       "@amolos/config": ["../../packages/config/src/index.ts"],
       "@amolos/intelligence": ["../../packages/intelligence/src/index.ts"],
-      "@amolos/content": ["../../packages/content/src/index.ts"]
+      "@amolos/content": ["../../packages/content/src/index.ts"],
+      "@amolos/research": ["../../packages/research/src/index.ts"]
     }
   },
   "include": ["next-env.d.ts", "**/*.ts", "**/*.tsx", ".next/types/**/*.ts"],

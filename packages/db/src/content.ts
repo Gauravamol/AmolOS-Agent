@@ -82,7 +82,10 @@ export interface ContentAssetRow {
   sourceType: string;
   sourceReference: string | null;
   checksum: string | null;
+  perceptualHash: string | null;
   provider: string | null;
+  parentAssetId: string | null;
+  assetPath: string | null;
   metadata: string;
   status: string;
   createdAt: string;
@@ -320,10 +323,16 @@ export class ContentRepo {
     provider: string | null;
     metadata: Record<string, unknown>;
     status: string;
+    assetPath?: string | null;
+    perceptualHash?: string | null;
+    parentAssetId?: string | null;
   }): ContentAssetRow {
     const row = {
       id: randomUUID(),
       ...input,
+      assetPath: input.assetPath ?? null,
+      perceptualHash: input.perceptualHash ?? null,
+      parentAssetId: input.parentAssetId ?? null,
       metadata: JSON.stringify(input.metadata),
       createdAt: nowIso(),
     };

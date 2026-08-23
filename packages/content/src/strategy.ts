@@ -201,6 +201,14 @@ export class ContentStrategyEngine {
           continue;
         }
         draft = parsed.data;
+        // Deterministic normalization of benign LLM output quirks (§24):
+        // image formats have no duration — 0/negative values become null.
+        if (draft.durationSeconds !== null && draft.durationSeconds <= 0) {
+          draft.durationSeconds = null;
+        }
+        if (/image|photo|picture|carousel|graphic/i.test(draft.format) && draft.durationSeconds === null) {
+          // fine: images have no duration
+        }
       } catch (err) {
         failureReason = `LLM call failed (attempt ${attempt}): ${err instanceof Error ? err.message : String(err)}`;
         continue;

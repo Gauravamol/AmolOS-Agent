@@ -29,6 +29,21 @@ import {
   type PrioritizableCampaignTask,
 } from "@amolos/content";
 import type { LlmRegistry } from "@amolos/integrations";
+import { ZaiVisionAnalyzer, MediaProviderRegistry } from "@amolos/integrations";
+import {
+  CampaignResearchAgent,
+  WhopCampaignResearchProvider,
+  type ResearchReport,
+} from "@amolos/research";
+import {
+  ContentSelfEvaluator,
+  ContentGenerationWorkflow,
+  inspectImage,
+  inspectVideo,
+  dhash,
+  detectDuplicate,
+} from "@amolos/content";
+import { readFile } from "node:fs/promises";
 
 export interface JobContext {
   repos: Repos;
@@ -41,6 +56,9 @@ export type JobHandler = (ctx: JobContext) => Promise<Record<string, unknown>>;
 export interface JobDeps {
   /** LLM registry (Z.AI primary, Ollama fallback); null disables LLM features. */
   llm: LlmRegistry | null;
+  /** Media generation/analysis stack (Phase 4). */
+  media?: MediaProviderRegistry;
+  vision?: ZaiVisionAnalyzer | null;
 }
 
 /** Read decision thresholds from system_settings (validated, with defaults). */
@@ -147,6 +165,16 @@ export function createJobHandlers(deps: JobDeps = { llm: null }): Record<string,
   const organicEngine = new OrganicContentEngine();
   const priorityEngine = new ContentPriorityEngine();
   const planner = new DailyOperationsPlanner();
+  const researchAgent = new CampaignResearchAgent();
+  const selfEvaluator = new ContentSelfEvaluator(complianceEngine, deps.vision ?? null);
+  const media = deps.media ?? new MediaProviderRegistry();
+  const selectedImageProvider = media.selectImageProvider();
+  const selectedVideoCandidate = media.selectVideoProvider();
+  const selectedVideoProvider =
+    selectedVideoCandidate && selectedVideoCandidate.capabilities().textToVideo && "generateVideo" in selectedVideoCandidate
+      ? (selectedVideoCandidate as import("@amolos/content").VideoProvider)
+      : null;
+  const generationWorkflow = new ContentGenerationWorkflow(selectedImageProvider, selectedVideoProvider);
 
   /** Compile requirements + classify mode + build execution plan for a campaign. */
   const compileCampaignRequirements = async (
@@ -282,8 +310,24 @@ export function createJobHandlers(deps: JobDeps = { llm: null }): Record<string,
       },
     });
 
+    // Phase 4 chain: campaign research runs after compilation (§2 pipeline).
+    await repos.tasks.enqueue({
+      jobType: "campaign_research",
+      correlationId,
+      campaignId,
+      idempotencyKey: `campaign_research:${campaignId}`,
+      payload: { campaignId },
+    });
+
     if (plan.generationRequired) {
-      // Honest: Phase 3 plans generation; Phase 4 executes it.
+      // Phase 4 executes generation when the plan requires it.
+      await repos.tasks.enqueue({
+        jobType: "content_generation",
+        correlationId,
+        campaignId,
+        idempotencyKey: `content_generation:${campaignId}`,
+        payload: { campaignId },
+      });
       repos.events.emitEvent({
         eventType: "CONTENT_GENERATION_REQUESTED",
         actor: "agent:requirement_compilation",
@@ -492,6 +536,18 @@ export function createJobHandlers(deps: JobDeps = { llm: null }): Record<string,
         model: result.llmModel,
       },
     });
+
+    // Phase 4 chain: once a DRAFT strategy with a generation prompt exists,
+    // start the (real) generation workflow when the plan requires it.
+    if (result.status === "DRAFT" && planRow.generationRequired && (strategyRow.videoPrompt || strategyRow.imagePrompt)) {
+      await repos.tasks.enqueue({
+        jobType: "content_generation",
+        correlationId,
+        campaignId,
+        idempotencyKey: `content_generation:${campaignId}`,
+        payload: { campaignId },
+      });
+    }
     if (result.compliance) {
       repos.events.emitEvent({
         eventType: result.compliance.status === "PASS" ? "COMPLIANCE_PASSED" : "COMPLIANCE_FAILED",
@@ -796,6 +852,371 @@ export function createJobHandlers(deps: JobDeps = { llm: null }): Record<string,
         }
       }
       return { ok: true, planned };
+    },
+
+    /**
+     * campaign_research (Phase 4 §3): legitimate campaign ecosystem research —
+     * resource discovery, provided-asset signals, accessible creator examples,
+     * pattern extraction, evidence-classified report + mode refinement.
+     */
+    campaign_research: async ({ repos, task, payload }): Promise<Record<string, unknown>> => {
+      const campaignId = String(payload.campaignId ?? "");
+      if (!campaignId) {
+        throw toAppError(new Error("campaign_research requires payload.campaignId"), "agent.jobs.campaign_research", task.correlationId);
+      }
+      const campaign = repos.campaigns.getById(campaignId);
+      if (!campaign) {
+        throw toAppError(new Error(`Campaign ${campaignId} not found`), "agent.jobs.campaign_research", task.correlationId);
+      }
+      const reqRow = repos.requirements.getByCampaignId(campaignId);
+      if (!reqRow) {
+        return { ok: true, skipped: true, reason: "requirements not compiled yet" };
+      }
+      const platforms = JSON.parse(campaign.platforms) as string[];
+      const report = researchAgent.research({
+        campaignId,
+        name: campaign.name,
+        description: campaign.description,
+        requirementsText: campaign.requirements,
+        rewardModel: campaign.rewardModel,
+        sourceUrl: campaign.sourceUrl,
+        platforms,
+        contentMode: reqRow.contentMode as ResearchReport["recommendedMode"] extends string ? never : never,
+        requirements: JSON.parse(reqRow.requirements),
+        providers: [new WhopCampaignResearchProvider({ apiKey: process.env.WHOP_API_KEY })],
+      } as Parameters<typeof researchAgent.research>[0]);
+      const saved = repos.research.save(report, task.correlationId);
+
+      repos.events.emitEvent({
+        eventType: "CAMPAIGN_RESEARCH_COMPLETED",
+        actor: "agent:campaign_research",
+        correlationId: task.correlationId,
+        campaignId,
+        payload: {
+          researchStatus: report.researchStatus,
+          resourceCount: report.resources.length,
+          providedAssetCount: report.providedAssets.length,
+          exampleCount: report.creatorExamples.length,
+          patternCount: report.patterns.length,
+          recommendedMode: report.recommendedMode,
+          modeConfidenceDelta: report.modeConfidenceDelta,
+          confidence: report.confidence,
+          estimatedEffort: report.estimatedEffort?.effort ?? null,
+        },
+      });
+      return {
+        ok: true,
+        researchStatus: report.researchStatus,
+        resources: report.resources.length,
+        examples: report.creatorExamples.length,
+        patterns: report.patterns.length,
+        recommendedMode: report.recommendedMode,
+        confidence: report.confidence,
+        reportId: saved.id,
+      };
+    },
+
+    /**
+     * content_generation (§19–§20): executes generation ONLY when the
+     * execution plan requires it. Registers the asset with full provenance
+     * and runs self-inspection.
+     */
+    content_generation: async ({ repos, task, payload }): Promise<Record<string, unknown>> => {
+      const campaignId = String(payload.campaignId ?? "");
+      if (!campaignId) {
+        throw toAppError(new Error("content_generation requires payload.campaignId"), "agent.jobs.content_generation", task.correlationId);
+      }
+      const planRow = repos.executionPlans.getByCampaignId(campaignId);
+      if (!planRow || !planRow.generationRequired) {
+        return { ok: true, skipped: true, reason: "plan does not require generation" };
+      }
+      if (planRow.status !== "ACTIVE") {
+        return { ok: true, skipped: true, reason: `plan status ${planRow.status}` };
+      }
+      const campaign = repos.campaigns.getById(campaignId);
+      if (!campaign || !["ACTIVE", "CONTENT_PLANNING", "CONTENT_CREATING"].includes(campaign.status)) {
+        return { ok: true, skipped: true, reason: `campaign status ${campaign?.status ?? "unknown"} — generation only for active campaigns` };
+      }
+
+      // Strategy must exist with an approved prompt.
+      const strategy = repos.content.getLatestStrategy(campaignId);
+      if (!strategy || strategy.status !== "DRAFT" || (!strategy.videoPrompt && !strategy.imagePrompt)) {
+        return {
+          ok: true,
+          skipped: true,
+          reason: strategy
+            ? "strategy has no approved generation prompt yet"
+            : "no strategy drafted yet — content_planning must run first",
+        };
+      }
+
+      // Idempotency: skip if a GENERATED/VALIDATED asset already exists.
+      const existing = repos.content.listAssets(200).find((a) => a.campaignId === campaignId && ["GENERATED", "VALIDATED", "READY"].includes(a.status));
+      if (existing) {
+        return { ok: true, skipped: true, reason: "generated asset already registered" };
+      }
+
+      if (campaign.status === "CONTENT_PLANNING" || campaign.status === "ACTIVE") {
+        repos.stateMachine.transition(campaignId, "CONTENT_CREATING", {
+          actor: "agent:content_generation",
+          reason: "Execution plan requires AI generation; starting the generation workflow.",
+          correlationId: task.correlationId,
+        });
+      }
+
+      const strategyRow = repos.content.getLatestStrategy(campaignId)!;
+      const wantsVideo = Boolean(strategyRow.videoPrompt) || /video|reel|short/i.test(strategyRow.format ?? "");
+      const timestamp = Date.now();
+      const assetPath = `/home/z/my-project/storage/content/${campaignId}/${timestamp}.${wantsVideo ? "mp4" : "png"}`;
+      repos.events.emitEvent({
+        eventType: "CONTENT_GENERATION_STARTED",
+        actor: "agent:content_generation",
+        correlationId: task.correlationId,
+        campaignId,
+        payload: { kind: wantsVideo ? "video" : "image", provider: wantsVideo ? media.selectVideoProvider()?.info().name : media.selectImageProvider()?.info().name },
+      });
+
+      const outcome = wantsVideo && strategyRow.videoPrompt
+        ? await generationWorkflow.generateVideo({
+            prompt: strategyRow.videoPrompt,
+            outputPath: assetPath,
+            idempotencyKey: `gen:${campaignId}:${timestamp}`,
+            correlationId: task.correlationId,
+            durationSeconds: strategyRow.durationSeconds && strategyRow.durationSeconds > 10 ? 10 : 5,
+          })
+        : await generationWorkflow.generateImage({
+            prompt: (strategyRow.imagePrompt ?? strategyRow.videoPrompt)!,
+            outputPath: assetPath,
+            idempotencyKey: `gen:${campaignId}:${timestamp}`,
+            correlationId: task.correlationId,
+          });
+
+      if (outcome.status !== "GENERATED") {
+        repos.events.emitEvent({
+          eventType: "CONTENT_GENERATION_FAILED",
+          actor: "agent:content_generation",
+          correlationId: task.correlationId,
+          campaignId,
+          payload: { status: outcome.status, attempts: outcome.attempts.length, reasoning: outcome.reasoning },
+        });
+        if (outcome.status === "HUMAN_ACTION_REQUIRED") {
+          repos.events.emitEvent({
+            eventType: "HUMAN_ACTION_REQUIRED",
+            actor: "agent:content_generation",
+            correlationId: task.correlationId,
+            campaignId,
+            payload: { reason: outcome.reasoning },
+          });
+        }
+        return { ok: true, generationStatus: outcome.status, reasoning: outcome.reasoning, attempts: outcome.attempts.length };
+      }
+
+      // Register the asset with FULL provenance (§24) + intelligence (§25).
+      const buffer = await readFile(outcome.assetPath!);
+      const checksum = (await import("node:crypto")).createHash("sha256").update(buffer).digest("hex");
+      const perceptual = dhash(buffer);
+      const isVideo = outcome.assetPath!.endsWith(".mp4");
+      const techInfo = isVideo ? await inspectVideo(outcome.assetPath!) : null;
+      const imgInfo = isVideo ? null : inspectImage(buffer);
+
+      // Duplicate detection against existing assets (§25).
+      const priorAssets = repos.content.listAssets(500).filter((a) => a.checksum || a.metadata);
+      let duplicateOf: string | null = null;
+      for (const prior of priorAssets) {
+        const priorMeta = JSON.parse(prior.metadata || "{}") as { perceptualHash?: string | null };
+        const verdict = detectDuplicate({
+          checksumA: checksum,
+          checksumB: prior.checksum ?? "",
+          hashA: perceptual,
+          hashB: priorMeta.perceptualHash ?? null,
+        });
+        if (verdict.duplicate) {
+          duplicateOf = prior.id;
+          break;
+        }
+      }
+
+      const asset = repos.content.addAsset({
+        campaignId,
+        strategyId: strategyRow.id,
+        sourceType: "AI_GENERATED",
+        sourceReference: outcome.providerJobId ? `provider-job:${outcome.providerJobId}` : `provider:${outcome.provider}`,
+        checksum,
+        provider: outcome.provider,
+        metadata: {
+          perceptualHash: perceptual,
+          width: imgInfo?.width ?? techInfo?.width ?? null,
+          height: imgInfo?.height ?? techInfo?.height ?? null,
+          durationSeconds: techInfo?.durationSeconds ?? null,
+          fps: techInfo?.fps ?? null,
+          hasAudio: techInfo?.hasAudio ?? null,
+          fileSizeBytes: buffer.length,
+          generationAttempts: outcome.attempts.length,
+        },
+        status: "GENERATED",
+        assetPath: outcome.assetPath!,
+        perceptualHash: perceptual,
+      });
+      repos.events.emitEvent({
+        eventType: "CONTENT_GENERATED",
+        actor: "agent:content_generation",
+        correlationId: task.correlationId,
+        campaignId,
+        payload: { assetId: asset.id, path: outcome.assetPath, checksum: checksum.slice(0, 16), perceptualHash: perceptual, duplicateOf, width: imgInfo?.width ?? techInfo?.width, height: imgInfo?.height ?? techInfo?.height },
+      });
+      if (duplicateOf) {
+        repos.events.emitEvent({
+          eventType: "DUPLICATE_ASSET_DETECTED",
+          actor: "agent:content_generation",
+          correlationId: task.correlationId,
+          campaignId,
+          payload: { assetId: asset.id, duplicateOf },
+        });
+      }
+
+      // Self-inspection job follows.
+      await repos.tasks.enqueue({
+        jobType: "content_self_evaluation",
+        correlationId: task.correlationId,
+        campaignId,
+        idempotencyKey: `content_self_evaluation:${asset.id}`,
+        payload: { campaignId, assetId: asset.id },
+      });
+
+      return {
+        ok: true,
+        generationStatus: "GENERATED",
+        assetId: asset.id,
+        provider: outcome.provider,
+        attempts: outcome.attempts.length,
+        duplicateOf,
+        chained: "content_self_evaluation",
+      };
+    },
+
+    /**
+     * content_self_evaluation (§21–§23): mandatory pre-publication
+     * inspection (technical + vision + compliance) with revision escalation.
+     */
+    content_self_evaluation: async ({ repos, task, payload }): Promise<Record<string, unknown>> => {
+      const assetId = String(payload.assetId ?? "");
+      const campaignId = String(payload.campaignId ?? "");
+      if (!assetId || !campaignId) {
+        throw toAppError(new Error("content_self_evaluation requires assetId and campaignId"), "agent.jobs.content_self_evaluation", task.correlationId);
+      }
+      const asset = repos.content.listAssets(500).find((a) => a.id === assetId);
+      if (!asset) return { ok: true, skipped: true, reason: "asset not found" };
+      const reqRow = repos.requirements.getByCampaignId(campaignId);
+      if (!reqRow) return { ok: true, skipped: true, reason: "requirements missing" };
+      const strategy = repos.content.getLatestStrategy(campaignId);
+
+      const meta = JSON.parse(asset.metadata || "{}") as {
+        width?: number | null;
+        height?: number | null;
+        durationSeconds?: number | null;
+        hasAudio?: boolean | null;
+        fileSizeBytes?: number | null;
+      };
+      const isVideo = (asset.sourceReference ?? "").includes("video") || (meta.durationSeconds ?? null) !== null;
+
+      const evaluation = await selfEvaluator.evaluate({
+        contentId: asset.id,
+        requirements: JSON.parse(reqRow.requirements),
+        technical: {
+          kind: isVideo ? "video" : "image",
+          width: meta.width ?? null,
+          height: meta.height ?? null,
+          durationSeconds: meta.durationSeconds ?? null,
+          hasAudio: meta.hasAudio ?? null,
+          fileSizeBytes: meta.fileSizeBytes ?? null,
+          blackFrameSuspected: null,
+        },
+        vision: null,
+        plannedCaption: strategy?.caption ?? null,
+        plannedHashtags: strategy ? (JSON.parse(strategy.hashtags) as string[]) : [],
+        plannedMentions: (JSON.parse(reqRow.requirements) as { requiredMentions?: string[] }).requiredMentions ?? [],
+        assetPath: asset.assetPath ?? null,
+      });
+      const attempt = repos.selfEvaluations.countAttempts(asset.id) + 1;
+      repos.selfEvaluations.save(evaluation, campaignId, asset.id, attempt, task.correlationId);
+      repos.events.emitEvent({
+        eventType: "CONTENT_SELF_EVALUATED",
+        actor: "agent:content_self_evaluation",
+        correlationId: task.correlationId,
+        campaignId,
+        payload: {
+          assetId: asset.id,
+          decision: evaluation.decision,
+          overallScore: evaluation.overallScore,
+          complianceStatus: evaluation.complianceStatus,
+          attempt,
+        },
+      });
+      if (evaluation.decision === "PASS") {
+        repos.events.emitEvent({
+          eventType: "COMPLIANCE_PASSED",
+          actor: "agent:content_self_evaluation",
+          correlationId: task.correlationId,
+          campaignId,
+          payload: { assetId: asset.id, summary: `Self-evaluation PASS (overall ${evaluation.overallScore}/100)` },
+        });
+        // Postmortem foundation (§28): INSUFFICIENT_DATA until analytics exist.
+        repos.learning.savePostmortem(
+          {
+            contentId: asset.id,
+            campaignId,
+            strategyId: strategy?.id ?? null,
+            expectedResult: `Compliant ${isVideo ? "video" : "image"} content for campaign execution`,
+            hypotheses: strategy?.experimentHypothesis ? [strategy.experimentHypothesis] : [],
+          },
+          task.correlationId,
+        );
+        if (strategy?.experimentHypothesis) {
+          repos.learning.saveHypothesis(
+            {
+              hypothesis: strategy.experimentHypothesis,
+              evidence: "strategy experiment hypothesis registered at content creation",
+              evidenceCount: 0,
+              confidence: 0.3,
+              status: "PROPOSED",
+              strategyId: strategy.id,
+              campaignId,
+            },
+            task.correlationId,
+          );
+        }
+      } else if (evaluation.decision === "REGENERATE" && attempt < 3) {
+        await repos.tasks.enqueue({
+          jobType: "content_generation",
+          correlationId: task.correlationId,
+          campaignId,
+          idempotencyKey: `content_generation:retry:${campaignId}:${Date.now()}`,
+          payload: { campaignId, retryAttempt: attempt + 1 },
+        });
+        repos.events.emitEvent({
+          eventType: "CONTENT_REGENERATION_SCHEDULED",
+          actor: "agent:content_self_evaluation",
+          correlationId: task.correlationId,
+          campaignId,
+          payload: { assetId: asset.id, attempt: attempt + 1, reason: "self-evaluation REGENERATE" },
+        });
+      } else {
+        repos.events.emitEvent({
+          eventType: "HUMAN_ACTION_REQUIRED",
+          actor: "agent:content_self_evaluation",
+          correlationId: task.correlationId,
+          campaignId,
+          payload: { assetId: asset.id, decision: evaluation.decision, issues: evaluation.issues },
+        });
+      }
+      return {
+        ok: true,
+        decision: evaluation.decision,
+        overallScore: evaluation.overallScore,
+        compliance: evaluation.complianceStatus,
+        issues: evaluation.issues.length,
+        attempt,
+      };
     },
 
     /**
