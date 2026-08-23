@@ -7,6 +7,7 @@ import { loadEnv } from "@amolos/config";
 const nextConfig: NextConfig = {
   transpilePackages: [
     "@amolos/config",
+    "@amolos/intelligence",
     "@amolos/core",
     "@amolos/db",
     "@amolos/integrations",

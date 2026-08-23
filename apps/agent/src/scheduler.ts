@@ -30,12 +30,14 @@ export class Scheduler {
     return this.repos.tasks.recoverStaleTasks();
   }
 
-  start(tickIntervalMs = 2000): void {
+  start(tickIntervalMs = 2000, options: { keepAlive?: boolean } = {}): void {
     if (this.running) return;
     this.running = true;
     void this.tick();
     this.timer = setInterval(() => void this.tick(), tickIntervalMs);
-    this.timer.unref?.();
+    // The agent is a persistent worker by design (spec §33): the tick timer
+    // keeps the process alive unless a caller opts out (e.g. short-lived runs).
+    if (options.keepAlive === false) this.timer.unref?.();
   }
 
   stop(): void {

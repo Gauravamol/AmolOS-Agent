@@ -4,7 +4,11 @@ import { getRepos } from "@/lib/repos";
 export const dynamic = "force-dynamic";
 
 export default async function CampaignsPage() {
-  const campaigns = getRepos().campaigns.list();
+  const repos = getRepos();
+  const campaigns = repos.campaigns.list();
+  const scores = repos.intelligence.latestScoreByCampaign();
+  const decisions = repos.intelligence.latestDecisionByCampaign();
+
   return (
     <div>
       <h1>Campaigns <Link href="/campaigns/new" className="badge">+ New</Link></h1>
@@ -13,19 +17,41 @@ export default async function CampaignsPage() {
       ) : (
         <table>
           <thead>
-            <tr><th>Name</th><th>Source</th><th>Status</th><th>Deadline</th><th>CPM</th><th></th></tr>
+            <tr><th>Name</th><th>Source</th><th>Status</th><th>Total score</th><th>Decision</th><th>Deadline</th><th>CPM</th><th></th></tr>
           </thead>
           <tbody>
-            {campaigns.map((c) => (
-              <tr key={c.id}>
-                <td>{c.name}</td>
-                <td>{c.source}</td>
-                <td><span className="badge">{c.status}</span></td>
-                <td>{c.deadline ? new Date(c.deadline).toLocaleDateString() : "—"}</td>
-                <td>{c.cpmAdvertised ?? "—"}</td>
-                <td><Link href={`/campaigns/${c.id}`}>Open</Link></td>
-              </tr>
-            ))}
+            {campaigns.map((c) => {
+              const score = scores.get(c.id);
+              const decision = decisions.get(c.id);
+              return (
+                <tr key={c.id}>
+                  <td>{c.name}</td>
+                  <td>{c.source}</td>
+                  <td><span className="badge">{c.status}</span></td>
+                  <td>
+                    {score?.totalScore !== null && score?.totalScore !== undefined ? (
+                      <span style={{ fontWeight: 600 }}>{score.totalScore}<span style={{ color: "var(--muted)" }}>/100</span></span>
+                    ) : score ? (
+                      <span style={{ color: "var(--muted)" }}>UNKNOWN</span>
+                    ) : (
+                      "—"
+                    )}
+                  </td>
+                  <td>
+                    {decision ? (
+                      <span className={`badge ${decision.decision === "JOIN" ? "ok" : decision.decision === "SKIP" ? "err" : "warn"}`}>
+                        {decision.decision}
+                      </span>
+                    ) : (
+                      <span style={{ color: "var(--muted)" }}>pending</span>
+                    )}
+                  </td>
+                  <td>{c.deadline ? new Date(c.deadline).toLocaleDateString() : "—"}</td>
+                  <td>{c.cpmAdvertised !== null ? `$${(c.cpmAdvertised / 100).toFixed(2)}` : "—"}</td>
+                  <td><Link href={`/campaigns/${c.id}`}>Open</Link></td>
+                </tr>
+              );
+            })}
           </tbody>
         </table>
       )}

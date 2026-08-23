@@ -1,6 +1,6 @@
 import { getRepos, credentialStatus } from "@/lib/repos";
 import { loadEnv } from "@amolos/config";
-import { WhopCampaignSource, ManualCampaignSource } from "@amolos/integrations";
+import { WhopCampaignSource, ManualCampaignSource, GmailReader } from "@amolos/integrations";
 
 export const dynamic = "force-dynamic";
 
@@ -24,7 +24,14 @@ export default async function IntegrationsPage() {
     { provider: "zai", credentialsConfigured: creds.zai },
   ]);
   const connections = repos.oauth.list();
-  const sources = [new ManualCampaignSource(), new WhopCampaignSource()];
+  const sources = [
+    new ManualCampaignSource(),
+    new WhopCampaignSource({ apiKey: env.WHOP_API_KEY }),
+  ];
+  const emailProvider = new GmailReader({
+    clientId: env.GMAIL_CLIENT_ID,
+    clientSecret: env.GMAIL_CLIENT_SECRET,
+  });
 
   return (
     <div>
@@ -70,6 +77,26 @@ export default async function IntegrationsPage() {
                 </tr>
               );
             })}
+          </tbody>
+        </table>
+      </div>
+
+      <div className="panel">
+        <h3>Email (campaign inbox monitoring)</h3>
+        <table>
+          <thead><tr><th>Provider</th><th>Status</th><th>Cost</th><th>Notes</th></tr></thead>
+          <tbody>
+            {(() => {
+              const info = emailProvider.info();
+              return (
+                <tr>
+                  <td>{info.name}</td>
+                  <td><span className={`badge ${info.status === "REQUIRES_CREDENTIALS" ? "warn" : ""}`}>{info.status}</span></td>
+                  <td>{COST_LABEL[info.costClass]}</td>
+                  <td style={{ color: "var(--muted)" }}>{info.statusReason}</td>
+                </tr>
+              );
+            })()}
           </tbody>
         </table>
       </div>

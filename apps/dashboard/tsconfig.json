@@ -20,7 +20,8 @@
       "@amolos/db": ["../../packages/db/src/index.ts"],
       "@amolos/security": ["../../packages/security/src/index.ts"],
       "@amolos/integrations": ["../../packages/integrations/src/index.ts"],
-      "@amolos/config": ["../../packages/config/src/index.ts"]
+      "@amolos/config": ["../../packages/config/src/index.ts"],
+      "@amolos/intelligence": ["../../packages/intelligence/src/index.ts"]
     }
   },
   "include": ["next-env.d.ts", "**/*.ts", "**/*.tsx", ".next/types/**/*.ts"],

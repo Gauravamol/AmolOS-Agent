@@ -1,5 +1,5 @@
 import { existsSync, readFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { dirname, isAbsolute, join, resolve } from "node:path";
 import { z } from "zod";
 
 const envSchema = z.object({
@@ -27,6 +27,9 @@ const envSchema = z.object({
 export type Env = z.infer<typeof envSchema>;
 
 let cached: Env | undefined;
+
+/** Directory of the repository-root .env once found (see loadDotEnvFile). */
+let dotenvRoot: string | undefined;
 
 /**
  * Load the first `.env` file found walking up from cwd (or the module's own
@@ -63,6 +66,7 @@ export function loadDotEnvFile(explicitPath?: string): void {
       }
       if (process.env[key] === undefined) process.env[key] = value;
     }
+    dotenvRoot = dirname(candidate);
     return;
   }
 }
@@ -78,7 +82,14 @@ export function loadEnv(env: Record<string, string | undefined> = process.env): 
       .join("; ");
     throw new Error(`Invalid configuration: ${details}`);
   }
-  cached = parsed.data;
+  // Resolve a relative DATABASE_PATH against the repository root (where the
+  // root .env was found) so the dashboard (cwd apps/dashboard), the agent
+  // (cwd repo root) and scripts all open the SAME database file.
+  const data = parsed.data;
+  if (!isAbsolute(data.DATABASE_PATH) && dotenvRoot) {
+    data.DATABASE_PATH = join(dotenvRoot, data.DATABASE_PATH);
+  }
+  cached = data;
   return cached;
 }
 

@@ -1,0 +1,8 @@
+{
+  "name": "amolos-agent-worker",
+  "private": true,
+  "version": "0.1.0",
+  "scripts": {
+    "dev": "cd ../.. && while true; do npx tsx apps/agent/src/main.ts; echo '[agent-runner] agent exited; restarting in 3s'; sleep 3; done"
+  }
+}

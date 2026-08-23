@@ -8,7 +8,8 @@ export const manualCampaignSchema = z.object({
   description: z.string().trim().max(10000).optional().or(z.literal("")),
   platforms: z.array(z.enum(PLATFORMS)).min(1),
   rewardModel: z.string().trim().max(200).optional().or(z.literal("")),
-  cpmAdvertised: z.coerce.number().int().min(0).max(1000000).optional(),
+  /** CPM in DOLLARS (decimal allowed, e.g. 4.5); stored as integer cents. */
+  cpmAdvertised: z.coerce.number().min(0).max(10000).optional(),
   deadline: z
     .string()
     .trim()

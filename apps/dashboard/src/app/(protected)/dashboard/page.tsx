@@ -8,23 +8,37 @@ export default async function DashboardPage() {
   const campaigns = repos.campaigns.list();
   const taskCounts = repos.tasks.countByState();
   const recentErrors = repos.events.listRecentErrors(5);
+  const decisions = repos.intelligence.latestDecisionByCampaign();
+  const scores = repos.intelligence.latestScoreByCampaign();
+
   const active = campaigns.filter((c) =>
     ["ACTIVE", "CONTENT_PLANNING", "CONTENT_CREATING", "COMPLIANCE_REVIEW", "READY_TO_PUBLISH", "PUBLISHED", "SUBMITTED", "UNDER_REVIEW", "EARNING"].includes(c.status),
   );
+  const joined = [...decisions.values()].filter((d) => d.decision === "JOIN").length;
+  const skipped = [...decisions.values()].filter((d) => d.decision === "SKIP").length;
+  const review = [...decisions.values()].filter((d) => d.decision === "REVIEW").length;
+  const scoredTotals = [...scores.values()]
+    .map((s) => s.totalScore)
+    .filter((t): t is number => t !== null);
+  const avgTotal = scoredTotals.length > 0
+    ? Math.round(scoredTotals.reduce((a, b) => a + b, 0) / scoredTotals.length)
+    : null;
 
   return (
     <div>
       <h1>Dashboard</h1>
       <div className="panel">
-        <strong>{active.length}</strong> active campaign{active.length === 1 ? "" : "s"} ·{" "}
-        <strong>{campaigns.length}</strong> total ·{" "}
-        <Link href="/campaigns/new">Add a campaign manually</Link>
+        <strong>{active.length}</strong> active ·{" "}
+        <strong>{campaigns.length}</strong> total campaign{campaigns.length === 1 ? "" : "s"} ·{" "}
+        <strong>{joined}</strong> JOIN · <strong>{review}</strong> REVIEW · <strong>{skipped}</strong> SKIP
+        {avgTotal !== null && <> · avg total score <strong>{avgTotal}/100</strong></>} ·{" "}
+        <Link href="/campaigns/new">Add a campaign</Link>
       </div>
 
       <div className="panel">
         <h3>Agent tasks</h3>
         {Object.keys(taskCounts).length === 0 ? (
-          <div className="empty">No tasks have run yet. Start the agent worker (<code>npm run agent</code>).</div>
+          <div className="empty">No tasks have run yet. The agent worker processes intake, rule extraction, scoring and decisions.</div>
         ) : (
           <table>
             <thead><tr><th>State</th><th>Count</th></tr></thead>

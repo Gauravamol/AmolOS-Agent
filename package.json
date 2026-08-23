@@ -11,7 +11,7 @@
     "node": ">=24"
   },
   "scripts": {
-    "dev": "npm run dev -w apps/dashboard 2>&1 | tee dev.log",
+    "dev": "cd apps/dashboard && next dev -p 3000 2>&1 | tee ../../dev.log",
     "build": "npm run build -w apps/dashboard",
     "start": "npm run start -w apps/dashboard",
     "test": "vitest run",

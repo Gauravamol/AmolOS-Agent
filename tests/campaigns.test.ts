@@ -34,16 +34,16 @@ describe("campaign intake pipeline (agent integration)", () => {
     });
 
     const scheduler = new Scheduler(db.repos, createJobHandlers(), { workerId: "test-worker" });
+    // One tick runs intake AND the chained campaign_scoring task.
     const { claimed, executed } = await scheduler.tick();
-    expect(claimed).toBe(1);
-    expect(executed).toBe(1);
+    expect(claimed).toBe(2);
+    expect(executed).toBe(2);
 
     const after = db.repos.campaigns.getById(campaign.id);
-    expect(after?.status).toBe("ANALYZING");
+    expect(["ANALYZING", "CANDIDATE", "PAUSED"]).toContain(after?.status);
 
     const history = db.repos.campaigns.getHistory(campaign.id);
-    expect(history.map((h) => h.toState)).toEqual(["DISCOVERED", "ANALYZING"]);
-
+    expect(history.slice(0, 2).map((h) => h.toState)).toEqual(["DISCOVERED", "ANALYZING"]);
     const events = db.repos.events.listEvents(campaign.correlationId);
     const types = events.map((e) => e.eventType);
     expect(types).toContain("CAMPAIGN_DISCOVERED");

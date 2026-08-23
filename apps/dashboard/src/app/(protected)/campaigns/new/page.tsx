@@ -92,8 +92,8 @@ export default function NewCampaignPage() {
           <input id="rewardModel" value={rewardModel} onChange={(e) => setRewardModel(e.target.value)} placeholder="e.g. $1.50 CPM, fixed $20" />
         </div>
         <div className="field">
-          <label htmlFor="cpm">CPM (if known)</label>
-          <input id="cpm" type="number" min={0} value={cpm} onChange={(e) => setCpm(e.target.value)} />
+          <label htmlFor="cpm">CPM in dollars (if known)</label>
+          <input id="cpm" type="number" min={0} step="0.01" value={cpm} onChange={(e) => setCpm(e.target.value)} placeholder="e.g. 4.50" />
         </div>
         <div className="field">
           <label htmlFor="deadline">Deadline (if known)</label>

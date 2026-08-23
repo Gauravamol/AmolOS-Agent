@@ -23,6 +23,7 @@
         "@amolos/core": "*",
         "@amolos/db": "*",
         "@amolos/integrations": "*",
+        "@amolos/intelligence": "*",
         "@amolos/security": "*",
       },
     },
@@ -76,6 +77,13 @@
         "@amolos/core": "*",
       },
     },
+    "packages/intelligence": {
+      "name": "@amolos/intelligence",
+      "version": "0.1.0",
+      "dependencies": {
+        "@amolos/core": "*",
+      },
+    },
     "packages/security": {
       "name": "@amolos/security",
       "version": "0.1.0",
@@ -93,6 +101,8 @@
     "@amolos/db": ["@amolos/db@workspace:packages/db"],
 
     "@amolos/integrations": ["@amolos/integrations@workspace:packages/integrations"],
+
+    "@amolos/intelligence": ["@amolos/intelligence@workspace:packages/intelligence"],
 
     "@amolos/security": ["@amolos/security@workspace:packages/security"],
 

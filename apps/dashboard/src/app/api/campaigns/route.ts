@@ -47,7 +47,9 @@ export async function POST(req: NextRequest) {
         description: input.description || null,
         platforms: [...input.platforms],
         rewardModel: input.rewardModel || null,
-        cpmAdvertised: input.cpmAdvertised ?? null,
+        // Convert decimal dollars to integer cents for storage.
+        cpmAdvertised:
+          input.cpmAdvertised !== undefined ? Math.round(input.cpmAdvertised * 100) : null,
         deadline: input.deadline ? new Date(input.deadline).toISOString() : null,
         requirements: input.requirements || null,
       },

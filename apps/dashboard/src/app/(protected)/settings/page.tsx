@@ -1,10 +1,63 @@
-export default function SettingsPage() {
+import { getRepos } from "@/lib/repos";
+import { credentialStatus } from "@/lib/repos";
+import { loadEnv } from "@amolos/config";
+import SettingsForm from "./settings-form";
+
+export const dynamic = "force-dynamic";
+
+export default async function SettingsPage() {
+  const env = loadEnv();
+  const repos = getRepos();
+  const settings = repos.settings.listKnown();
+  const creds = credentialStatus(env);
+  const byKey = new Map(settings.map((s) => [s.key, s]));
+
+  const thresholds = {
+    joinThreshold: Number(byKey.get("decision.join_threshold")?.value ?? 65),
+    skipThreshold: Number(byKey.get("decision.skip_threshold")?.value ?? 40),
+    minTrust: Number(byKey.get("decision.min_trust")?.value ?? 50),
+    minConfidence: Number(byKey.get("decision.min_confidence")?.value ?? 40),
+    autonomyLevel: Number(byKey.get("agent.autonomy_level")?.value ?? 2),
+  };
+
   return (
     <div>
       <h1>Settings</h1>
-      <div className="empty">
-        Capacity limits, autonomy levels, and scoring configuration become editable here in Phase 2+.
-        Secrets are configured via environment variables only and are never displayed.
+      <div className="panel">
+        <h3>Decision thresholds</h3>
+        <p style={{ color: "var(--muted)", marginTop: 0 }}>
+          These thresholds drive the agent&apos;s JOIN / SKIP / REVIEW decisions on every campaign
+          analysis. Changes apply to future scoring runs and are audit-logged.
+        </p>
+        <SettingsForm initial={thresholds} />
+      </div>
+
+      <div className="panel">
+        <h3>Autonomy</h3>
+        <p style={{ color: "var(--muted)", marginTop: 0 }}>
+          Current level <strong>{thresholds.autonomyLevel}</strong> of 4. At level 2 the agent analyzes and
+          recommends, but a human approves every campaign join and every publish. Higher levels
+          (automatic joins, auto-publish with budgets) arrive in later phases and are opt-in.
+        </p>
+      </div>
+
+      <div className="panel">
+        <h3>Secrets &amp; credentials</h3>
+        <table>
+          <thead><tr><th>Integration</th><th>Configured?</th></tr></thead>
+          <tbody>
+            {Object.entries(creds).map(([name, ok]) => (
+              <tr key={name}>
+                <td>{name}</td>
+                <td><span className={`badge ${ok ? "ok" : "warn"}`}>{ok ? "credentials present" : "not configured"}</span></td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        <p style={{ color: "var(--muted)" }}>
+          Secrets live in environment variables only (.env) and are never displayed or stored in the
+          database in plaintext. OAuth tokens, when connected, are encrypted with AES-256-GCM.
+        </p>
       </div>
     </div>
   );
