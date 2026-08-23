@@ -2,6 +2,7 @@ import { getRepos } from "@/lib/repos";
 import { credentialStatus } from "@/lib/repos";
 import { loadEnv } from "@amolos/config";
 import SettingsForm from "./settings-form";
+import CapacityForm from "./capacity-form";
 
 export const dynamic = "force-dynamic";
 
@@ -30,6 +31,27 @@ export default async function SettingsPage() {
           analysis. Changes apply to future scoring runs and are audit-logged.
         </p>
         <SettingsForm initial={thresholds} />
+      </div>
+
+      <div className="panel">
+        <h3>Capacity limits &amp; daily planner</h3>
+        <p style={{ color: "var(--muted)", marginTop: 0 }}>
+          Hard daily limits enforced by the scheduler (content items, generations, AI requests) and
+          the configurable planner window. The agent never exceeds these limits.
+        </p>
+        <CapacityForm
+          initial={{
+            maxDailyContent: Number(byKey.get("capacity.max_daily_content")?.value ?? 20),
+            maxDailyGenerations: Number(byKey.get("capacity.max_daily_generations")?.value ?? 5),
+            maxDailyVideos: Number(byKey.get("capacity.max_daily_videos")?.value ?? 2),
+            maxDailyImages: Number(byKey.get("capacity.max_daily_images")?.value ?? 10),
+            maxDailyStories: Number(byKey.get("capacity.max_daily_stories")?.value ?? 5),
+            maxDailyMemes: Number(byKey.get("capacity.max_daily_memes")?.value ?? 2),
+            maxDailyAiRequests: Number(byKey.get("capacity.max_daily_ai_requests")?.value ?? 50),
+            plannerDayStart: Number(byKey.get("planner.day_start_hour")?.value ?? 8),
+            plannerDayEnd: Number(byKey.get("planner.day_end_hour")?.value ?? 22),
+          }}
+        />
       </div>
 
       <div className="panel">

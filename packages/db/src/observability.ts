@@ -84,6 +84,16 @@ export class ObservabilityRepo {
       .all();
   }
 
+  /** All events for one campaign across every correlation (full trace). */
+  listEventsForCampaign(campaignId: string) {
+    return this.db
+      .select()
+      .from(agentEvents)
+      .where(eq(agentEvents.campaignId, campaignId))
+      .orderBy(agentEvents.createdAt)
+      .all();
+  }
+
   listRecentErrors(limit = 50) {
     return this.db.select().from(errorLogs).orderBy(desc(errorLogs.createdAt)).limit(limit).all();
   }

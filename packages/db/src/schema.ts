@@ -193,3 +193,264 @@ export const systemSettings = sqliteTable("system_settings", {
   description: text("description"),
   updatedAt: text("updated_at").notNull(),
 });
+
+// ---------------------------------------------------------------------------
+// Phase 3: content intelligence (§44). Requirement compilation, execution
+// plans, strategies, calendar, ideas, assets + provenance, audience,
+// experiments, LLM executions, quality scores, compliance checks.
+// ---------------------------------------------------------------------------
+
+export const campaignRequirements = sqliteTable(
+  "campaign_requirements",
+  {
+    id: text("id").primaryKey(),
+    campaignId: text("campaign_id")
+      .notNull()
+      .references(() => campaigns.id),
+    contentMode: text("content_mode").notNull(), // canonical ContentMode | UNKNOWN
+    contentModeConfidence: integer("content_mode_confidence").notNull(),
+    contentModeReasoning: text("content_mode_reasoning").notNull(),
+    candidates: text("candidates").notNull().default("[]"), // JSON array
+    requirements: text("requirements").notNull(), // JSON ContentRequirements
+    conflicts: text("conflicts").notNull().default("[]"), // JSON
+    ambiguities: text("ambiguities").notNull().default("[]"), // JSON
+    unknownFields: text("unknown_fields").notNull().default("[]"), // JSON
+    humanActionRequired: integer("human_action_required", { mode: "boolean" }).notNull().default(false),
+    humanActionReason: text("human_action_reason"),
+    compiledBy: text("compiled_by").notNull(), // deterministic | deterministic+llm
+    correlationId: text("correlation_id").notNull(),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (t) => [uniqueIndex("campaign_requirements_campaign_unique").on(t.campaignId)],
+);
+
+export const requirementEvidence = sqliteTable(
+  "requirement_evidence",
+  {
+    id: text("id").primaryKey(),
+    campaignId: text("campaign_id")
+      .notNull()
+      .references(() => campaigns.id),
+    field: text("field").notNull(),
+    value: text("value").notNull(),
+    classification: text("classification").notNull(), // OBSERVED | INFERRED | UNKNOWN
+    sourceText: text("source_text"),
+    sourceReference: text("source_reference").notNull(),
+    interpretation: text("interpretation").notNull(),
+    confidence: integer("confidence").notNull(),
+    createdAt: text("created_at").notNull(),
+  },
+  (t) => [index("requirement_evidence_campaign_idx").on(t.campaignId)],
+);
+
+export const contentExecutionPlans = sqliteTable(
+  "content_execution_plans",
+  {
+    id: text("id").primaryKey(),
+    campaignId: text("campaign_id")
+      .notNull()
+      .references(() => campaigns.id),
+    contentMode: text("content_mode").notNull(),
+    status: text("status").notNull(), // ACTIVE | HUMAN_ACTION_REQUIRED | RULE_CONFLICT
+    workflow: text("workflow").notNull().default("[]"), // JSON
+    platforms: text("platforms").notNull().default("[]"), // JSON
+    requiredAssets: text("required_assets").notNull().default("[]"), // JSON
+    optionalAssets: text("optional_assets").notNull().default("[]"), // JSON
+    generationRequired: integer("generation_required", { mode: "boolean" }).notNull().default(false),
+    generationProvider: text("generation_provider"),
+    generationProviderStatus: text("generation_provider_status").notNull().default("NOT_APPLICABLE"),
+    strategyRequired: integer("strategy_required", { mode: "boolean" }).notNull().default(false),
+    editingRequired: integer("editing_required", { mode: "boolean" }).notNull().default(false),
+    captionPlan: text("caption_plan").notNull().default("[]"), // JSON
+    hashtagPlan: text("hashtag_plan").notNull().default("[]"), // JSON
+    mentionPlan: text("mention_plan").notNull().default("[]"), // JSON
+    ctaPlan: text("cta_plan").notNull().default("[]"), // JSON
+    postingSchedule: text("posting_schedule"),
+    submissionPlan: text("submission_plan").notNull().default("[]"), // JSON
+    complianceRequirements: text("compliance_requirements").notNull().default("[]"), // JSON
+    humanActions: text("human_actions").notNull().default("[]"), // JSON
+    unknowns: text("unknowns").notNull().default("[]"), // JSON
+    confidence: integer("confidence").notNull(),
+    reasoning: text("reasoning").notNull(),
+    correlationId: text("correlation_id").notNull(),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (t) => [uniqueIndex("content_execution_plan_campaign_unique").on(t.campaignId)],
+);
+
+export const contentStrategies = sqliteTable(
+  "content_strategies",
+  {
+    id: text("id").primaryKey(),
+    campaignId: text("campaign_id")
+      .notNull()
+      .references(() => campaigns.id),
+    executionPlanId: text("execution_plan_id"),
+    objective: text("objective"),
+    audience: text("audience"),
+    concept: text("concept"),
+    hook: text("hook"),
+    format: text("format"),
+    durationSeconds: integer("duration_seconds"),
+    storyStructure: text("story_structure"),
+    visualDirection: text("visual_direction"),
+    script: text("script"),
+    cta: text("cta"),
+    caption: text("caption"),
+    hashtags: text("hashtags").notNull().default("[]"), // JSON
+    thumbnail: text("thumbnail"),
+    videoPrompt: text("video_prompt"),
+    imagePrompt: text("image_prompt"),
+    postingRecommendation: text("posting_recommendation"),
+    experimentHypothesis: text("experiment_hypothesis"),
+    status: text("status").notNull(), // DRAFT | INSUFFICIENT_DATA | REQUIRES_EXTERNAL_SERVICE | HUMAN_ACTION_REQUIRED
+    provider: text("provider"),
+    model: text("model"),
+    promptVersion: text("prompt_version"),
+    attempts: integer("attempts").notNull().default(0),
+    qualityScore: integer("quality_score"),
+    qualityReasoning: text("quality_reasoning"),
+    complianceStatus: text("compliance_status").notNull().default("PENDING"), // PENDING|PASS|FAIL|UNKNOWN
+    complianceSummary: text("compliance_summary"),
+    reasoning: text("reasoning"),
+    correlationId: text("correlation_id").notNull(),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (t) => [index("content_strategies_campaign_idx").on(t.campaignId)],
+);
+
+export const contentCalendarItems = sqliteTable(
+  "content_calendar_items",
+  {
+    id: text("id").primaryKey(),
+    type: text("type").notNull(), // CAMPAIGN|ORIGINAL|MEME|STORY|EDUCATIONAL|COMMUNITY|EXPERIMENT
+    platform: text("platform"),
+    campaignId: text("campaign_id").references(() => campaigns.id),
+    strategyId: text("strategy_id"),
+    scheduledAt: text("scheduled_at"),
+    status: text("status").notNull(), // IDEA|PLANNED|READY|DRAFT|COMPLIANCE_REVIEW|READY_TO_PUBLISH|PUBLISHED|FAILED|CANCELLED
+    priority: integer("priority").notNull().default(50),
+    reason: text("reason").notNull().default(""),
+    executionPlanId: text("execution_plan_id"),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (t) => [
+    index("calendar_scheduled_idx").on(t.scheduledAt),
+    index("calendar_campaign_idx").on(t.campaignId),
+  ],
+);
+
+export const contentIdeas = sqliteTable("content_ideas", {
+  id: text("id").primaryKey(),
+  type: text("type").notNull(),
+  concept: text("concept").notNull(),
+  source: text("source").notNull(), // meme-engine|story-engine|organic-engine|llm|operator
+  rationale: text("rationale").notNull(),
+  campaignId: text("campaign_id").references(() => campaigns.id),
+  status: text("status").notNull().default("IDEA"), // IDEA | PLANNED | REJECTED
+  createdAt: text("created_at").notNull(),
+});
+
+export const contentAssets = sqliteTable(
+  "content_assets",
+  {
+    id: text("id").primaryKey(),
+    campaignId: text("campaign_id").references(() => campaigns.id),
+    strategyId: text("strategy_id"),
+    sourceType: text("source_type").notNull(), // CAMPAIGN_PROVIDED|AI_GENERATED|USER_CREATED|IMPORTED|DERIVED
+    sourceReference: text("source_reference"),
+    checksum: text("checksum"),
+    provider: text("provider"),
+    metadata: text("metadata").notNull().default("{}"), // JSON
+    status: text("status").notNull().default("PLANNED"), // PLANNED|IMPORTED|GENERATED|VALIDATED|READY|FAILED
+    createdAt: text("created_at").notNull(),
+  },
+  (t) => [index("content_assets_campaign_idx").on(t.campaignId)],
+);
+
+export const audienceInsights = sqliteTable(
+  "audience_insights",
+  {
+    id: text("id").primaryKey(),
+    platform: text("platform").notNull(),
+    data: text("data").notNull(), // JSON AudienceInsight
+    dataAvailable: integer("data_available", { mode: "boolean" }).notNull().default(false),
+    notes: text("notes"),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (t) => [uniqueIndex("audience_platform_unique").on(t.platform)],
+);
+
+export const contentExperiments = sqliteTable("content_experiments", {
+  id: text("id").primaryKey(),
+  name: text("name").notNull(),
+  hypothesis: text("hypothesis").notNull(),
+  variants: text("variants").notNull().default("[]"), // JSON
+  metric: text("metric").notNull(),
+  status: text("status").notNull().default("PROPOSED"), // PROPOSED|RUNNING|COMPLETE
+  result: text("result"), // JSON
+  confidence: integer("confidence"),
+  strategyId: text("strategy_id"),
+  createdAt: text("created_at").notNull(),
+  updatedAt: text("updated_at").notNull(),
+});
+
+export const llmExecutions = sqliteTable(
+  "llm_executions",
+  {
+    id: text("id").primaryKey(),
+    taskType: text("task_type").notNull(),
+    promptVersion: text("prompt_version").notNull(),
+    provider: text("provider").notNull(),
+    model: text("model").notNull(),
+    inputHash: text("input_hash").notNull(),
+    inputPreview: text("input_preview").notNull(),
+    output: text("output"),
+    promptTokens: integer("prompt_tokens"),
+    completionTokens: integer("completion_tokens"),
+    durationMs: integer("duration_ms"),
+    success: integer("success", { mode: "boolean" }).notNull(),
+    error: text("error"),
+    costClass: text("cost_class").notNull(),
+    correlationId: text("correlation_id").notNull(),
+    campaignId: text("campaign_id"),
+    createdAt: text("created_at").notNull(),
+  },
+  (t) => [
+    index("llm_exec_campaign_idx").on(t.campaignId),
+    index("llm_exec_created_idx").on(t.createdAt),
+  ],
+);
+
+export const contentQualityScores = sqliteTable("content_quality_scores", {
+  id: text("id").primaryKey(),
+  targetType: text("target_type").notNull(), // STRATEGY | ASSET
+  targetId: text("target_id").notNull(),
+  factors: text("factors").notNull(), // JSON
+  total: integer("total"),
+  reasoning: text("reasoning").notNull(),
+  correlationId: text("correlation_id").notNull(),
+  createdAt: text("created_at").notNull(),
+});
+
+export const complianceChecks = sqliteTable(
+  "compliance_checks",
+  {
+    id: text("id").primaryKey(),
+    campaignId: text("campaign_id")
+      .notNull()
+      .references(() => campaigns.id),
+    targetType: text("target_type").notNull(), // STRATEGY | ASSET
+    targetId: text("target_id").notNull(),
+    status: text("status").notNull(), // PASS | FAIL | UNKNOWN
+    checks: text("checks").notNull(), // JSON ComplianceCheck[]
+    summary: text("summary").notNull(),
+    correlationId: text("correlation_id").notNull(),
+    createdAt: text("created_at").notNull(),
+  },
+  (t) => [index("compliance_campaign_idx").on(t.campaignId)],
+);

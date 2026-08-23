@@ -7,7 +7,8 @@
     "@amolos/core": "*",
     "@amolos/security": "*",
     "better-sqlite3": "^12.0.0",
-    "drizzle-orm": "^0.44.0"
+    "drizzle-orm": "^0.44.0",
+    "@amolos/content": "*"
   },
   "devDependencies": {
     "@types/better-sqlite3": "^7.6.0"

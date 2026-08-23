@@ -132,7 +132,7 @@ export class RuleExtractionEngine {
     }
 
     // --- Mentions: @handle patterns ---
-    const mentions = [...new Set(hashtagSource.match(/@[A-Za-z0-9_.]{2,40}/g) ?? [])];
+    const mentions = [...new Set(hashtagSource.match(/@[A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+)*/g) ?? [])];
     if (mentions.length > 0) {
       push(rules, {
         ruleKey: "required_mentions",

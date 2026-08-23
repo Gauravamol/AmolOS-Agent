@@ -18,6 +18,15 @@ export const SETTING_KEYS = {
   minTrust: "decision.min_trust",
   minConfidence: "decision.min_confidence",
   autonomyLevel: "agent.autonomy_level",
+  maxDailyContent: "capacity.max_daily_content",
+  maxDailyGenerations: "capacity.max_daily_generations",
+  maxDailyVideos: "capacity.max_daily_videos",
+  maxDailyImages: "capacity.max_daily_images",
+  maxDailyStories: "capacity.max_daily_stories",
+  maxDailyMemes: "capacity.max_daily_memes",
+  maxDailyAiRequests: "capacity.max_daily_ai_requests",
+  plannerDayStart: "planner.day_start_hour",
+  plannerDayEnd: "planner.day_end_hour",
 } as const;
 
 export const SETTING_DEFAULTS: Record<string, string> = {
@@ -34,6 +43,15 @@ const SETTING_DESCRIPTIONS: Record<string, string> = {
   [SETTING_KEYS.minTrust]: "Minimum trust score required for an automatic JOIN",
   [SETTING_KEYS.minConfidence]: "Minimum observed-evidence confidence (%) for an automatic decision",
   [SETTING_KEYS.autonomyLevel]: "Agent autonomy level 0-4 (2 = human approves every join)",
+  [SETTING_KEYS.maxDailyContent]: "Maximum content items created per day",
+  [SETTING_KEYS.maxDailyGenerations]: "Maximum AI generation jobs per day",
+  [SETTING_KEYS.maxDailyVideos]: "Maximum AI video generations per day",
+  [SETTING_KEYS.maxDailyImages]: "Maximum AI image generations per day",
+  [SETTING_KEYS.maxDailyStories]: "Maximum stories per day",
+  [SETTING_KEYS.maxDailyMemes]: "Maximum memes per day",
+  [SETTING_KEYS.maxDailyAiRequests]: "Maximum LLM requests per day",
+  [SETTING_KEYS.plannerDayStart]: "Daily planner window start hour (0-12)",
+  [SETTING_KEYS.plannerDayEnd]: "Daily planner window end hour (13-23)",
 };
 
 /**

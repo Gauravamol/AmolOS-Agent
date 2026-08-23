@@ -19,6 +19,17 @@ const updateSchema = z.object({
   minTrust: z.coerce.number().int().min(0).max(100).optional(),
   minConfidence: z.coerce.number().int().min(0).max(100).optional(),
   autonomyLevel: z.coerce.number().int().min(0).max(4).optional(),
+  // Capacity limits (§40)
+  maxDailyContent: z.coerce.number().int().min(0).max(500).optional(),
+  maxDailyGenerations: z.coerce.number().int().min(0).max(100).optional(),
+  maxDailyVideos: z.coerce.number().int().min(0).max(50).optional(),
+  maxDailyImages: z.coerce.number().int().min(0).max(200).optional(),
+  maxDailyStories: z.coerce.number().int().min(0).max(100).optional(),
+  maxDailyMemes: z.coerce.number().int().min(0).max(50).optional(),
+  maxDailyAiRequests: z.coerce.number().int().min(0).max(1000).optional(),
+  // Daily planner window (hours)
+  plannerDayStart: z.coerce.number().int().min(0).max(12).optional(),
+  plannerDayEnd: z.coerce.number().int().min(13).max(23).optional(),
 });
 
 export async function GET(req: NextRequest) {
@@ -54,12 +65,34 @@ export async function PUT(req: NextRequest) {
   if (parsed.data.minTrust !== undefined) updates.push([SETTING_KEYS.minTrust, parsed.data.minTrust]);
   if (parsed.data.minConfidence !== undefined) updates.push([SETTING_KEYS.minConfidence, parsed.data.minConfidence]);
   if (parsed.data.autonomyLevel !== undefined) updates.push([SETTING_KEYS.autonomyLevel, parsed.data.autonomyLevel]);
+  const capacityMap: Array<[string, keyof typeof parsed.data]> = [
+    ["capacity.max_daily_content", "maxDailyContent"],
+    ["capacity.max_daily_generations", "maxDailyGenerations"],
+    ["capacity.max_daily_videos", "maxDailyVideos"],
+    ["capacity.max_daily_images", "maxDailyImages"],
+    ["capacity.max_daily_stories", "maxDailyStories"],
+    ["capacity.max_daily_memes", "maxDailyMemes"],
+    ["capacity.max_daily_ai_requests", "maxDailyAiRequests"],
+    ["planner.day_start_hour", "plannerDayStart"],
+    ["planner.day_end_hour", "plannerDayEnd"],
+  ];
+  for (const [key, field] of capacityMap) {
+    const value = parsed.data[field];
+    if (value !== undefined) updates.push([key, value]);
+  }
 
   try {
     for (const [key, value] of updates) {
-      const min = key === SETTING_KEYS.autonomyLevel ? 0 : 0;
-      const max = key === SETTING_KEYS.autonomyLevel ? 4 : 100;
-      repos.settings.setValidatedNumber(key, value, min, max);
+      if (key === SETTING_KEYS.autonomyLevel) {
+        repos.settings.setValidatedNumber(key, value, 0, 4);
+      } else if (key.startsWith("capacity.") || key.startsWith("planner.")) {
+        const isPlanner = key.startsWith("planner.");
+        const min = isPlanner ? 0 : 0;
+        const max = isPlanner ? 23 : 1000;
+        repos.settings.setValidatedNumber(key, value, min, max);
+      } else {
+        repos.settings.setValidatedNumber(key, value, 0, 100);
+      }
     }
     if (updates.length > 0) {
       repos.events.audit({

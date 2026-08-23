@@ -33,6 +33,8 @@ export const AUTONOMY_LEVELS = [0, 1, 2, 3, 4] as const;
 export type AutonomyLevel = (typeof AUTONOMY_LEVELS)[number];
 
 export const SCHEDULER_JOB_TYPES = [
+  "requirement_compilation",
+  "daily_planning",
   "campaign_discovery",
   "campaign_refresh",
   "campaign_expiry_check",

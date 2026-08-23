@@ -8,6 +8,12 @@ export default async function CampaignsPage() {
   const campaigns = repos.campaigns.list();
   const scores = repos.intelligence.latestScoreByCampaign();
   const decisions = repos.intelligence.latestDecisionByCampaign();
+  const modes = new Map(
+    campaigns
+      .map((c) => repos.requirements.getByCampaignId(c.id))
+      .filter((r): r is NonNullable<typeof r> => r !== null)
+      .map((r) => [r.campaignId, r.contentMode]),
+  );
 
   return (
     <div>
@@ -17,7 +23,7 @@ export default async function CampaignsPage() {
       ) : (
         <table>
           <thead>
-            <tr><th>Name</th><th>Source</th><th>Status</th><th>Total score</th><th>Decision</th><th>Deadline</th><th>CPM</th><th></th></tr>
+            <tr><th>Name</th><th>Source</th><th>Status</th><th>Content mode</th><th>Total score</th><th>Decision</th><th>Deadline</th><th></th></tr>
           </thead>
           <tbody>
             {campaigns.map((c) => {
@@ -28,6 +34,7 @@ export default async function CampaignsPage() {
                   <td>{c.name}</td>
                   <td>{c.source}</td>
                   <td><span className="badge">{c.status}</span></td>
+                  <td>{modes.get(c.id) ? <span className={`badge ${modes.get(c.id) === "UNKNOWN" ? "warn" : ""}`}>{modes.get(c.id)}</span> : <span style={{ color: "var(--muted)" }}>pending</span>}</td>
                   <td>
                     {score?.totalScore !== null && score?.totalScore !== undefined ? (
                       <span style={{ fontWeight: 600 }}>{score.totalScore}<span style={{ color: "var(--muted)" }}>/100</span></span>
@@ -47,7 +54,6 @@ export default async function CampaignsPage() {
                     )}
                   </td>
                   <td>{c.deadline ? new Date(c.deadline).toLocaleDateString() : "—"}</td>
-                  <td>{c.cpmAdvertised !== null ? `$${(c.cpmAdvertised / 100).toFixed(2)}` : "—"}</td>
                   <td><Link href={`/campaigns/${c.id}`}>Open</Link></td>
                 </tr>
               );

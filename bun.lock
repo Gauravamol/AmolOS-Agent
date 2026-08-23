@@ -20,6 +20,7 @@
       "version": "0.1.0",
       "dependencies": {
         "@amolos/config": "*",
+        "@amolos/content": "*",
         "@amolos/core": "*",
         "@amolos/db": "*",
         "@amolos/integrations": "*",
@@ -32,6 +33,7 @@
       "version": "0.1.0",
       "dependencies": {
         "@amolos/config": "*",
+        "@amolos/content": "*",
         "@amolos/core": "*",
         "@amolos/db": "*",
         "@amolos/integrations": "*",
@@ -53,6 +55,14 @@
         "zod": "^3.23.0",
       },
     },
+    "packages/content": {
+      "name": "@amolos/content",
+      "version": "0.1.0",
+      "dependencies": {
+        "@amolos/core": "*",
+        "zod": "^3.23.0",
+      },
+    },
     "packages/core": {
       "name": "@amolos/core",
       "version": "0.1.0",
@@ -61,6 +71,7 @@
       "name": "@amolos/db",
       "version": "0.1.0",
       "dependencies": {
+        "@amolos/content": "*",
         "@amolos/core": "*",
         "@amolos/security": "*",
         "better-sqlite3": "^12.0.0",
@@ -75,6 +86,8 @@
       "version": "0.1.0",
       "dependencies": {
         "@amolos/core": "*",
+        "z-ai-web-dev-sdk": "^0.0.18",
+        "zod": "^3.23.0",
       },
     },
     "packages/intelligence": {
@@ -93,6 +106,8 @@
     "@amolos/agent": ["@amolos/agent@workspace:apps/agent"],
 
     "@amolos/config": ["@amolos/config@workspace:packages/config"],
+
+    "@amolos/content": ["@amolos/content@workspace:packages/content"],
 
     "@amolos/core": ["@amolos/core@workspace:packages/core"],
 
@@ -697,6 +712,8 @@
     "wrappy": ["wrappy@1.0.2", "", {}, "sha512-l4Sp/DRseor9wL6EvV2+TuQn63dMkPjZ/sp9XkghTEbV9KlPS1xUsZ3u7/IQO4wxtcFB4bgpQPRcR3QCvezPcQ=="],
 
     "yocto-queue": ["yocto-queue@0.1.0", "", {}, "sha512-rVksvsnNCdJ/ohGc6xgPwyN8eheCxsiLM8mxuE/t/mOVqJewPuO1miLpTHQiRgTKCLexL4MeAFVagts7HmNZ2Q=="],
+
+    "z-ai-web-dev-sdk": ["z-ai-web-dev-sdk@0.0.18", "", { "bin": { "z-ai": "dist/cli.js", "z-ai-generate": "dist/cli.js" } }, "sha512-xVoZIEME2F+/Z06orHCgUKzOMuFPhoHuzN4ZFZqcD71g11nzbzq2jKSP53igi3lJFE8ZbMB4WKb4gp6lCGrMXQ=="],
 
     "zod": ["zod@3.25.76", "", {}, "sha512-gzUt/qt81nXsFGKIFcC3YnfEAx5NkunCfnDlvuBSSFS02bcXu4Lmea0AFIUwbLWxWPx3d9p8S5QoaujKcNQxcQ=="],
 

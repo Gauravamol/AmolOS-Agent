@@ -8,6 +8,7 @@ const nextConfig: NextConfig = {
   transpilePackages: [
     "@amolos/config",
     "@amolos/intelligence",
+    "@amolos/content",
     "@amolos/core",
     "@amolos/db",
     "@amolos/integrations",

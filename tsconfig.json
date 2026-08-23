@@ -21,7 +21,8 @@
       "@amolos/security": ["packages/security/src/index.ts"],
       "@amolos/integrations": ["packages/integrations/src/index.ts"],
       "@amolos/config": ["packages/config/src/index.ts"],
-      "@amolos/intelligence": ["packages/intelligence/src/index.ts"]
+      "@amolos/intelligence": ["packages/intelligence/src/index.ts"],
+      "@amolos/content": ["packages/content/src/index.ts"]
     }
   },
   "include": ["packages/**/*", "apps/agent/**/*", "scripts/**/*", "tests/**/*"],

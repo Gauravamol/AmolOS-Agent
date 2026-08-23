@@ -20,6 +20,29 @@ export {
   SETTING_DEFAULTS,
   type SettingRow,
 } from "./settings.js";
+export {
+  RequirementsRepo,
+  ExecutionPlanRepo,
+  type CampaignRequirementsRow,
+  type RequirementEvidenceRow,
+  type ExecutionPlanRow,
+} from "./requirements.js";
+export {
+  ContentRepo,
+  type ContentStrategyRow,
+  type CalendarItemRow,
+  type ContentIdeaRow,
+  type ContentAssetRow,
+  type ComplianceCheckRow,
+  type SaveStrategyInput,
+} from "./content.js";
+export {
+  AudienceRepo,
+  LlmExecutionRepo,
+  type AudienceInsightRow,
+  type LlmExecutionRow,
+  type LlmExecutionRecord,
+} from "./observability-content.js";
 
 /** Convenience container wiring all repositories to one database handle. */
 import type { DbHandle } from "./client.js";
@@ -29,6 +52,9 @@ import { UserRepo, OAuthConnectionRepo } from "./users.js";
 import { CampaignRepository } from "./campaigns.js";
 import { IntelligenceRepo } from "./intelligence.js";
 import { SettingsRepo } from "./settings.js";
+import { RequirementsRepo, ExecutionPlanRepo } from "./requirements.js";
+import { ContentRepo } from "./content.js";
+import { AudienceRepo, LlmExecutionRepo } from "./observability-content.js";
 import { StateMachineService } from "@amolos/core";
 import { createStateMachineStore } from "./state-machine-store.js";
 
@@ -42,6 +68,11 @@ export interface Repos {
   stateMachine: StateMachineService;
   intelligence: IntelligenceRepo;
   settings: SettingsRepo;
+  requirements: RequirementsRepo;
+  executionPlans: ExecutionPlanRepo;
+  content: ContentRepo;
+  audience: AudienceRepo;
+  llmExecutions: LlmExecutionRepo;
 }
 
 export function createRepos(handle: DbHandle): Repos {
@@ -57,5 +88,10 @@ export function createRepos(handle: DbHandle): Repos {
     stateMachine: new StateMachineService(createStateMachineStore(handle.db)),
     intelligence: new IntelligenceRepo(handle.db),
     settings: new SettingsRepo(handle.db),
+    requirements: new RequirementsRepo(handle.db),
+    executionPlans: new ExecutionPlanRepo(handle.db),
+    content: new ContentRepo(handle.db),
+    audience: new AudienceRepo(handle.db),
+    llmExecutions: new LlmExecutionRepo(handle.db),
   };
 }

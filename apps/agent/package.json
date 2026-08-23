@@ -12,6 +12,7 @@
     "@amolos/db": "*",
     "@amolos/integrations": "*",
     "@amolos/security": "*",
-    "@amolos/intelligence": "*"
+    "@amolos/intelligence": "*",
+    "@amolos/content": "*"
   }
 }
