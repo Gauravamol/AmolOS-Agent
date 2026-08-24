@@ -43,3 +43,29 @@ export {
   type MediaProviderCapabilities,
   type MediaCapability,
 } from "./media/providers.js";
+
+export {
+  type PublishingProvider,
+  type PublishingRequest,
+  type PublishingResult,
+  type PublishingCapability,
+  type PublishingCapabilityStatus,
+  type PublishingIdempotencyStore,
+  type PublishedVerification,
+  InMemoryPublishingIdempotency,
+} from "./publishing/providers.js";
+export { YouTubeProvider, type YouTubeProviderOptions } from "./publishing/youtube-provider.js";
+export { InstagramProvider, type InstagramProviderOptions } from "./publishing/instagram-provider.js";
+export {
+  YouTubeAnalyticsAdapter,
+  InstagramAnalyticsAdapter,
+  buildSnapshot,
+  normalizeMetric,
+  engagementRate,
+  type AnalyticsAdapter,
+  type AnalyticsCapability,
+  type AnalyticsSnapshot,
+  type RawPlatformMetric,
+  type NormalizedMetric,
+  type NormalizedMetricCategory,
+} from "./analytics/adapters.js";

@@ -22,6 +22,13 @@
       "when": 1787519946540,
       "tag": "0002_wandering_warlock",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "6",
+      "when": 1787580330769,
+      "tag": "0003_tricky_vin_gonzales",
+      "breakpoints": true
     }
   ]
 }

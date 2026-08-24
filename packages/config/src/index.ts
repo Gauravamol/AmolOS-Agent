@@ -24,6 +24,9 @@ const envSchema = z.object({
   GMAIL_CLIENT_ID: z.string().optional(),
   GMAIL_CLIENT_SECRET: z.string().optional(),
   WHOP_API_KEY: z.string().optional(),
+  YOUTUBE_ACCESS_TOKEN: z.string().optional(),
+  INSTAGRAM_ACCESS_TOKEN: z.string().optional(),
+  INSTAGRAM_USER_ID: z.string().optional(),
 });
 
 export type Env = z.infer<typeof envSchema>;

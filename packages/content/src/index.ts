@@ -134,3 +134,24 @@ export {
   type GenerationPromptSource,
 } from "./generation.js";
 export type { ImageProvider, VideoProvider } from "./generation-types.js";
+
+export {
+  ResourceFetcher,
+  isPrivateIp,
+  validateDownloadedFile,
+  fileSize,
+  type FetchOptions,
+  type FetchedResource,
+  type FileValidationResult,
+} from "./resource-fetcher.js";
+export {
+  VideoSelfInspector,
+  aggregateVideoScores,
+  type VideoVisualReport,
+  type VideoFrameAnalysis,
+  type VideoAudioAnalysis,
+  type VideoTranscript,
+  type VideoVisionPort,
+  type VideoAsrPort,
+  type ExecFn,
+} from "./video-inspection.js";

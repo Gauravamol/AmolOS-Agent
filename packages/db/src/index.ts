@@ -52,6 +52,12 @@ export {
   type PostmortemRow,
   type LearningHypothesisRow,
 } from "./research.js";
+export {
+  PlatformPostRepo,
+  AnalyticsRepo,
+  type PlatformPostRow,
+  type AnalyticsSnapshotRow,
+} from "./publishing.js";
 
 /** Convenience container wiring all repositories to one database handle. */
 import type { DbHandle } from "./client.js";
@@ -65,6 +71,7 @@ import { RequirementsRepo, ExecutionPlanRepo } from "./requirements.js";
 import { ContentRepo } from "./content.js";
 import { AudienceRepo, LlmExecutionRepo } from "./observability-content.js";
 import { ResearchRepo, SelfEvaluationRepo, LearningRepo } from "./research.js";
+import { PlatformPostRepo, AnalyticsRepo } from "./publishing.js";
 import { StateMachineService } from "@amolos/core";
 import { createStateMachineStore } from "./state-machine-store.js";
 
@@ -86,6 +93,8 @@ export interface Repos {
   research: ResearchRepo;
   selfEvaluations: SelfEvaluationRepo;
   learning: LearningRepo;
+  platformPosts: PlatformPostRepo;
+  analytics: AnalyticsRepo;
 }
 
 export function createRepos(handle: DbHandle): Repos {
@@ -109,5 +118,7 @@ export function createRepos(handle: DbHandle): Repos {
     research: new ResearchRepo(handle.db),
     selfEvaluations: new SelfEvaluationRepo(handle.db),
     learning: new LearningRepo(handle.db),
+    platformPosts: new PlatformPostRepo(handle.db),
+    analytics: new AnalyticsRepo(handle.db),
   };
 }

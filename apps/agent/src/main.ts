@@ -57,6 +57,14 @@ repos.tasks.enqueue({
   payload: {},
 });
 
+// Phase 5: expiry + replacement check every 10 minutes.
+const expiryIdem = `campaign_expiry_check:${Math.floor(Date.now() / 600_000)}`;
+repos.tasks.enqueue({
+  jobType: "campaign_expiry_check",
+  correlationId: `expiry-${expiryIdem}`,
+  idempotencyKey: expiryIdem,
+});
+
 scheduler.start(2000);
 console.log(`[agent] worker ${scheduler.workerId} running on ${redactString(env.DATABASE_PATH)}`);
 
@@ -100,6 +108,15 @@ async function scheduleRecurring(): Promise<void> {
       payload: {},
     });
   }, 60_000).unref?.();
+
+  setInterval(() => {
+    const idem = `campaign_expiry_check:${Math.floor(Date.now() / 600_000)}`;
+    repos.tasks.enqueue({
+      jobType: "campaign_expiry_check",
+      correlationId: `expiry-${idem}`,
+      idempotencyKey: idem,
+    });
+  }, 10 * 60_000).unref?.();
 
   setInterval(() => {
     const idem = `daily_planning:${new Date().toISOString().slice(0, 10)}`;

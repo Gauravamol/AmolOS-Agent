@@ -564,3 +564,57 @@ export const contentLearningHypotheses = sqliteTable("content_learning_hypothese
   createdAt: text("created_at").notNull(),
   updatedAt: text("updated_at").notNull(),
 });
+// ---------------------------------------------------------------------------
+// Phase 5: publishing, platform posts, analytics snapshots.
+// ---------------------------------------------------------------------------
+
+export const platformPosts = sqliteTable(
+  "platform_posts",
+  {
+    id: text("id").primaryKey(),
+    platformPostId: text("platform_post_id").notNull(),
+    platform: text("platform").notNull(),
+    accountId: text("account_id"),
+    campaignId: text("campaign_id").references(() => campaigns.id),
+    contentId: text("content_id").notNull(),
+    assetId: text("asset_id"),
+    url: text("url"),
+    status: text("status").notNull(), // READY_TO_PUBLISH | PUBLISHING | PUBLISHED | PUBLISH_VERIFYING | PUBLISH_FAILED | PUBLISH_RETRY_WAIT | VERIFICATION_UNAVAILABLE
+    publishedAt: text("published_at"),
+    idempotencyKey: text("idempotency_key").notNull(),
+    correlationId: text("correlation_id").notNull(),
+    metadata: text("metadata").notNull().default("{}"), // JSON
+    verificationStatus: text("verification_status"),
+    verificationDetail: text("verification_detail"),
+    errorCode: text("error_code"),
+    errorMessage: text("error_message"),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (t) => [
+    uniqueIndex("platform_post_idempotency_unique").on(t.idempotencyKey),
+    index("platform_post_campaign_idx").on(t.campaignId),
+    index("platform_post_platform_idx").on(t.platform, t.platformPostId),
+  ],
+);
+
+export const analyticsSnapshots = sqliteTable(
+  "analytics_snapshots",
+  {
+    id: text("id").primaryKey(),
+    platformPostId: text("platform_post_id").notNull(),
+    platform: text("platform").notNull(),
+    campaignId: text("campaign_id").references(() => campaigns.id),
+    contentId: text("content_id"),
+    capturedAt: text("captured_at").notNull(),
+    ageLabel: text("age_label").notNull(), // early | 6h | 24h | 48h | 7d | custom
+    metrics: text("metrics").notNull().default("[]"), // JSON RawPlatformMetric[]
+    notes: text("notes"),
+    correlationId: text("correlation_id").notNull(),
+    createdAt: text("created_at").notNull(),
+  },
+  (t) => [
+    index("analytics_post_idx").on(t.platformPostId, t.capturedAt),
+    index("analytics_campaign_idx").on(t.campaignId),
+  ],
+);

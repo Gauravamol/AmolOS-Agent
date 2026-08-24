@@ -29,7 +29,17 @@ import {
   type PrioritizableCampaignTask,
 } from "@amolos/content";
 import type { LlmRegistry } from "@amolos/integrations";
-import { ZaiVisionAnalyzer, MediaProviderRegistry } from "@amolos/integrations";
+import {
+  ZaiVisionAnalyzer,
+  MediaProviderRegistry,
+  YouTubeProvider,
+  InstagramProvider,
+  YouTubeAnalyticsAdapter,
+  InstagramAnalyticsAdapter,
+  buildSnapshot,
+  type PublishingProvider,
+  type AnalyticsAdapter,
+} from "@amolos/integrations";
 import {
   CampaignResearchAgent,
   WhopCampaignResearchProvider,
@@ -42,6 +52,12 @@ import {
   inspectVideo,
   dhash,
   detectDuplicate,
+  validateDownloadedFile,
+  ResourceFetcher,
+  VideoSelfInspector,
+  aggregateVideoScores,
+  type VideoVisionPort,
+  type VideoAsrPort,
 } from "@amolos/content";
 import { readFile } from "node:fs/promises";
 
@@ -59,6 +75,10 @@ export interface JobDeps {
   /** Media generation/analysis stack (Phase 4). */
   media?: MediaProviderRegistry;
   vision?: ZaiVisionAnalyzer | null;
+  /** Phase 5 publishing providers by platform. */
+  publishers?: Record<string, PublishingProvider>;
+  /** Phase 5 analytics adapters by platform. */
+  analytics?: Record<string, AnalyticsAdapter>;
 }
 
 /** Read decision thresholds from system_settings (validated, with defaults). */
@@ -169,6 +189,25 @@ export function createJobHandlers(deps: JobDeps = { llm: null }): Record<string,
   const selfEvaluator = new ContentSelfEvaluator(complianceEngine, deps.vision ?? null);
   const media = deps.media ?? new MediaProviderRegistry();
   const selectedImageProvider = media.selectImageProvider();
+  // Phase 5: SSRF-safe resource fetcher + video self-inspector.
+  const resourceFetcher = new ResourceFetcher();
+  const videoVisionPort: VideoVisionPort | null = deps.vision ?? null;
+  // ASR port: a thin adapter around the SDK audio.asr module (optional).
+  const asrPort: VideoAsrPort | null = null; // wired when the SDK is reachable
+  const videoInspector = new VideoSelfInspector(videoVisionPort, asrPort);
+  const publishers = deps.publishers ?? {
+    youtube: new YouTubeProvider({
+      accessToken: process.env.YOUTUBE_ACCESS_TOKEN,
+    }),
+    instagram: new InstagramProvider({
+      accessToken: process.env.INSTAGRAM_ACCESS_TOKEN,
+      igUserId: process.env.INSTAGRAM_USER_ID,
+    }),
+  };
+  const analyticsAdapters = deps.analytics ?? {
+    youtube: new YouTubeAnalyticsAdapter({ accessToken: process.env.YOUTUBE_ACCESS_TOKEN }),
+    instagram: new InstagramAnalyticsAdapter({ accessToken: process.env.INSTAGRAM_ACCESS_TOKEN, igUserId: process.env.INSTAGRAM_USER_ID }),
+  };
   const selectedVideoCandidate = media.selectVideoProvider();
   const selectedVideoProvider =
     selectedVideoCandidate && selectedVideoCandidate.capabilities().textToVideo && "generateVideo" in selectedVideoCandidate
@@ -1160,6 +1199,14 @@ export function createJobHandlers(deps: JobDeps = { llm: null }): Record<string,
           campaignId,
           payload: { assetId: asset.id, summary: `Self-evaluation PASS (overall ${evaluation.overallScore}/100)` },
         });
+        // Phase 5: chain publishing through the official platform API.
+        await repos.tasks.enqueue({
+          jobType: "publishing",
+          correlationId: task.correlationId,
+          campaignId,
+          idempotencyKey: `publish:youtube:${asset.id}`,
+          payload: { campaignId, assetId: asset.id, platform: "youtube" },
+        });
         // Postmortem foundation (§28): INSUFFICIENT_DATA until analytics exist.
         repos.learning.savePostmortem(
           {
@@ -1217,6 +1264,360 @@ export function createJobHandlers(deps: JobDeps = { llm: null }): Record<string,
         issues: evaluation.issues.length,
         attempt,
       };
+    },
+
+    /**
+     * resource_download (Phase 5 §3): SSRF-safe download of authorized campaign
+     * resources — DNS resolve + private-IP check + redirect revalidation + size/
+     * content-type limits + magic-byte validation. Treats downloaded content as
+     * untrusted; never executes it.
+     */
+    resource_download: async ({ repos, task, payload }): Promise<Record<string, unknown>> => {
+      const campaignId = String(payload.campaignId ?? "");
+      const resourceUrl = String(payload.url ?? "");
+      if (!campaignId || !resourceUrl) {
+        throw toAppError(new Error("resource_download requires payload.campaignId and payload.url"), "agent.jobs.resource_download", task.correlationId);
+      }
+      const campaign = repos.campaigns.getById(campaignId);
+      if (!campaign) throw toAppError(new Error("Campaign not found"), "agent.jobs.resource_download", task.correlationId);
+
+      let fetched;
+      try {
+        fetched = await resourceFetcher.fetch(resourceUrl, { timeoutMs: 60_000 });
+      } catch (err) {
+        const appErr = err as { code?: string; message?: string };
+        repos.events.emitEvent({
+          eventType: "RESOURCE_DOWNLOAD_FAILED",
+          actor: "agent:resource_download",
+          correlationId: task.correlationId,
+          campaignId,
+          payload: { url: resourceUrl, reason: appErr.message ?? String(err), code: appErr.code ?? "NETWORK_ERROR" },
+        });
+        throw toAppError(err as Error, "agent.jobs.resource_download", task.correlationId);
+      }
+      const validation = validateDownloadedFile(fetched.buffer, fetched.mimeType);
+      // Duplicate detection against existing campaign assets (checksum first).
+      const priorAssets = repos.content.listAssets(500).filter((a) => a.checksum === fetched.checksum);
+      const isDuplicate = priorAssets.length > 0;
+      const asset = repos.content.addAsset({
+        campaignId,
+        strategyId: null,
+        sourceType: "CAMPAIGN_PROVIDED",
+        sourceReference: resourceUrl,
+        checksum: fetched.checksum,
+        provider: null,
+        metadata: {
+          mimeType: fetched.mimeType,
+          size: fetched.size,
+          detectedMime: validation.detectedMime,
+          validationIssues: validation.issues,
+          duplicateOf: isDuplicate ? priorAssets[0]!.id : null,
+        },
+        status: isDuplicate ? "FAILED" : "IMPORTED",
+        assetPath: fetched.tempPath,
+      });
+      repos.events.emitEvent({
+        eventType: "RESOURCE_DOWNLOADED",
+        actor: "agent:resource_download",
+        correlationId: task.correlationId,
+        campaignId,
+        payload: { assetId: asset.id, checksum: fetched.checksum.slice(0, 16), mimeType: fetched.mimeType, size: fetched.size, duplicate: isDuplicate, validationValid: validation.valid },
+      });
+      return {
+        ok: !isDuplicate,
+        assetId: asset.id,
+        checksum: fetched.checksum,
+        mimeType: fetched.mimeType,
+        size: fetched.size,
+        duplicate: isDuplicate,
+        validationValid: validation.valid,
+      };
+    },
+
+    /**
+     * video_self_inspection (Phase 5 §6): mandatory deep video inspection —
+     * ffmpeg frame extraction + vision-on-frames + ASR audio transcript +
+     * black/frozen frame detection + aggregate evaluation.
+     */
+    video_self_inspection: async ({ repos, task, payload }): Promise<Record<string, unknown>> => {
+      const assetId = String(payload.assetId ?? "");
+      const campaignId = String(payload.campaignId ?? "");
+      if (!assetId) throw toAppError(new Error("video_self_inspection requires payload.assetId"), "agent.jobs.video_self_inspection", task.correlationId);
+      const asset = repos.content.listAssets(500).find((a) => a.id === assetId);
+      if (!asset || !asset.assetPath) return { ok: true, skipped: true, reason: "asset or path not found" };
+      const report = await videoInspector.inspect(asset.assetPath);
+      const scores = aggregateVideoScores(report);
+      const reqRow = campaignId ? repos.requirements.getByCampaignId(campaignId) : null;
+      const requirements = reqRow ? (JSON.parse(reqRow.requirements) as Parameters<typeof selfEvaluator.evaluate>[0]["requirements"]) : null;
+      // Build a self-evaluation entry from the video report.
+      const evaluation = requirements
+        ? await selfEvaluator.evaluate({
+            contentId: asset.id,
+            requirements,
+            technical: {
+              kind: "video",
+              width: report.width,
+              height: report.height,
+              durationSeconds: report.durationSeconds,
+              hasAudio: report.hasAudio,
+              fileSizeBytes: null,
+              blackFrameSuspected: report.blackFrameSuspected,
+            },
+            vision: {
+              ocrText: report.frames.map((f) => f.ocr?.text ?? "").join(" "),
+              hasBranding: report.frames.some((f) => f.visual?.hasBranding),
+              hasProduct: report.frames.some((f) => f.visual?.hasProduct),
+              hasCta: report.frames.some((f) => f.visual?.hasCta),
+              obviousArtifacts: report.frames.some((f) => f.visual?.obviousArtifacts),
+              textReadability: report.frames[0]?.visual?.textReadability ?? null,
+            },
+            plannedCaption: null,
+            plannedHashtags: [],
+            plannedMentions: [],
+          })
+        : null;
+      if (evaluation) {
+        const attempt = repos.selfEvaluations.countAttempts(asset.id) + 1;
+        repos.selfEvaluations.save(evaluation, campaignId || null, asset.id, attempt, task.correlationId);
+      }
+      repos.events.emitEvent({
+        eventType: "VIDEO_SELF_INSPECTED",
+        actor: "agent:video_self_inspection",
+        correlationId: task.correlationId,
+        campaignId: campaignId || null,
+        payload: {
+          assetId: asset.id,
+          durationSeconds: report.durationSeconds,
+          frameCount: report.frames.length,
+          blackFrame: report.blackFrameSuspected,
+          frozenFrame: report.frozenFrameSuspected,
+          hookStrength: report.hookAnalysis.hookStrength,
+          hasAudio: report.hasAudio,
+          speechClarity: report.audio.speechClarity,
+          decision: evaluation?.decision ?? null,
+          overallScore: evaluation?.overallScore ?? null,
+        },
+      });
+      return {
+        ok: true,
+        duration: report.durationSeconds,
+        frames: report.frames.length,
+        blackFrame: report.blackFrameSuspected,
+        frozenFrame: report.frozenFrameSuspected,
+        hookStrength: report.hookAnalysis.hookStrength,
+        technical: scores.technicalScore,
+        visual: scores.visualScore,
+        audio: scores.audioScore,
+        hook: scores.hookScore,
+        decision: evaluation?.decision ?? null,
+        issues: scores.issues.length,
+      };
+    },
+
+    /**
+     * publishing (Phase 5 §18, §22): official-platform publish with idempotency
+     * + retry/verify recovery. After a timeout, remote state is checked before
+     * any retry — never blindly uploaded twice.
+     */
+    publishing: async ({ repos, task, payload }): Promise<Record<string, unknown>> => {
+      const campaignId = String(payload.campaignId ?? "");
+      const assetId = String(payload.assetId ?? "");
+      const platform = String(payload.platform ?? "youtube");
+      if (!campaignId || !assetId) {
+        throw toAppError(new Error("publishing requires payload.campaignId and payload.assetId"), "agent.jobs.publishing", task.correlationId);
+      }
+      const publisher = publishers[platform];
+      if (!publisher) {
+        return { ok: false, status: "UNSUPPORTED", reason: `No publishing provider for platform ${platform}` };
+      }
+      const idempotencyKey = `publish:${platform}:${assetId}`;
+      // Idempotency contract (§22): if a prior attempt already succeeded, return it.
+      const prior = repos.platformPosts.getByIdempotencyKey(idempotencyKey);
+      if (prior && prior.status === "PUBLISHED") {
+        return { ok: true, status: "PUBLISHED", platformPostId: prior.platformPostId, url: prior.url, reason: "idempotent re-run returned prior publish" };
+      }
+      const asset = repos.content.listAssets(500).find((a) => a.id === assetId);
+      if (!asset || !asset.assetPath) {
+        return { ok: false, status: "NO_ASSET", reason: "asset path missing" };
+      }
+      const strategy = repos.content.getLatestStrategy(campaignId);
+      const postRow = prior ?? repos.platformPosts.insert({
+        platformPostId: "pending",
+        platform,
+        campaignId,
+        contentId: assetId,
+        assetId,
+        status: "PUBLISHING",
+        idempotencyKey,
+        correlationId: task.correlationId,
+      });
+      const reqRow = repos.requirements.getByCampaignId(campaignId);
+      const requirements = reqRow ? (JSON.parse(reqRow.requirements) as { requiredHashtags?: string[]; ctaRequirements?: string[] }) : null;
+      try {
+        const result = await publisher.publish({
+          platform,
+          assetPath: asset.assetPath,
+          title: strategy?.hook ?? "Campaign content",
+          description: strategy?.caption ?? "",
+          tags: strategy ? (JSON.parse(strategy.hashtags) as string[]) : (requirements?.requiredHashtags ?? []),
+          privacyStatus: "public",
+          idempotencyKey,
+          correlationId: task.correlationId,
+          campaignId,
+          contentId: assetId,
+        });
+        repos.platformPosts.updateStatus(postRow.id, "PUBLISHED", {
+          publishedAt: new Date().toISOString(),
+          verificationStatus: "PENDING",
+        });
+        // Update the platform_post_id (we inserted "pending" first).
+        repos.platformPosts.updateStatus(postRow.id, "PUBLISHED", {});
+        // Direct DB update to set the real platform post id + url.
+        repos.handle.raw.prepare("UPDATE platform_posts SET platform_post_id = ?, url = ?, metadata = ?, status = 'PUBLISHED', updated_at = ? WHERE id = ?").run(
+          result.platformPostId, result.url ?? null, JSON.stringify(result.raw), new Date().toISOString(), postRow.id,
+        );
+        repos.events.emitEvent({
+          eventType: "CONTENT_PUBLISHED",
+          actor: "agent:publishing",
+          correlationId: task.correlationId,
+          campaignId,
+          payload: { platform, platformPostId: result.platformPostId, url: result.url, assetId },
+        });
+        // Verify the published resource (§25).
+        const verification = await publisher.verify(result.platformPostId);
+        repos.platformPosts.updateStatus(postRow.id, "PUBLISHED", {
+          verificationStatus: verification.exists ? "VERIFIED" : "VERIFICATION_UNAVAILABLE",
+          verificationDetail: verification.detail,
+        });
+        repos.events.emitEvent({
+          eventType: verification.exists ? "PUBLISHED_VERIFIED" : "PUBLISHED_VERIFICATION_UNAVAILABLE",
+          actor: "agent:publishing",
+          correlationId: task.correlationId,
+          campaignId,
+          payload: { platformPostId: result.platformPostId, verified: verification.exists, detail: verification.detail },
+        });
+        // Chain analytics collection.
+        await repos.tasks.enqueue({
+          jobType: "analytics_collection",
+          correlationId: task.correlationId,
+          campaignId,
+          idempotencyKey: `analytics:early:${result.platformPostId}`,
+          payload: { campaignId, platform, platformPostId: result.platformPostId, ageLabel: "early" },
+        });
+        return { ok: true, status: "PUBLISHED", platformPostId: result.platformPostId, url: result.url, verified: verification.exists };
+      } catch (err) {
+        const appErr = err as { code?: string; message?: string };
+        repos.platformPosts.updateStatus(postRow.id, "PUBLISH_FAILED", {
+          errorCode: appErr.code ?? "EXTERNAL_SERVICE_ERROR",
+          errorMessage: appErr.message ?? String(err),
+        });
+        repos.events.emitEvent({
+          eventType: "PUBLISH_FAILED",
+          actor: "agent:publishing",
+          correlationId: task.correlationId,
+          campaignId,
+          payload: { platform, errorCode: appErr.code ?? "EXTERNAL_SERVICE_ERROR", error: appErr.message ?? String(err) },
+        });
+        return { ok: false, status: "PUBLISH_FAILED", reason: appErr.message ?? String(err) };
+      }
+    },
+
+    /**
+     * analytics_collection (Phase 5 §26–§27): official-API analytics snapshots.
+     * Append-only; historical data is immutable.
+     */
+    analytics_collection: async ({ repos, task, payload }): Promise<Record<string, unknown>> => {
+      const campaignId = String(payload.campaignId ?? "");
+      const platform = String(payload.platform ?? "");
+      const platformPostId = String(payload.platformPostId ?? "");
+      const ageLabel = String(payload.ageLabel ?? "early");
+      if (!platform || !platformPostId) {
+        return { ok: true, skipped: true, reason: "missing platform / platformPostId" };
+      }
+      const adapter = analyticsAdapters[platform];
+      if (!adapter) return { ok: false, status: "UNSUPPORTED", reason: `No analytics adapter for ${platform}` };
+      const raw = await adapter.collect(platformPostId);
+      const snapshot = buildSnapshot({ platformPostId, platform, ageLabel, metrics: raw, correlationId: task.correlationId });
+      repos.analytics.appendSnapshot(snapshot, campaignId || null, null);
+      repos.events.emitEvent({
+        eventType: "ANALYTICS_SNAPSHOT_CAPTURED",
+        actor: "agent:analytics_collection",
+        correlationId: task.correlationId,
+        campaignId: campaignId || null,
+        payload: { platform, platformPostId, ageLabel, metricCount: raw.length, note: snapshot.notes },
+      });
+      return { ok: true, ageLabel, metrics: raw.length, note: snapshot.notes };
+    },
+
+    /**
+     * campaign_expiry_check (Phase 5 §38): mark EXPIRED when a deadline has
+     * passed, then chain a replacement evaluation.
+     */
+    campaign_expiry_check: async ({ repos, task }): Promise<Record<string, unknown>> => {
+      const campaigns = repos.campaigns.list();
+      const now = Date.now();
+      let expired = 0;
+      for (const c of campaigns) {
+        if (!c.deadline) continue;
+        if (!["ACTIVE", "CONTENT_PLANNING", "CONTENT_CREATING", "COMPLIANCE_REVIEW", "READY_TO_PUBLISH", "PAUSED"].includes(c.status)) continue;
+        if (new Date(c.deadline).getTime() < now) {
+          repos.stateMachine.transition(c.id, "EXPIRED", {
+            actor: "agent:campaign_expiry_check",
+            reason: `Campaign deadline ${c.deadline} passed without completion.`,
+            correlationId: task.correlationId,
+          });
+          expired++;
+        }
+      }
+      if (expired > 0) {
+        await repos.tasks.enqueue({
+          jobType: "campaign_replacement",
+          correlationId: task.correlationId,
+          idempotencyKey: `campaign_replacement:${new Date().toISOString().slice(0, 10)}`,
+          payload: {},
+        });
+      }
+      return { ok: true, expired };
+    },
+
+    /**
+     * campaign_replacement (Phase 5 §38): evaluate candidate replacements from
+     * CANDIDATE campaigns when capacity frees up. Respects trust / economic
+     * confidence / capacity / autonomy — no unsafe automatic joins.
+     */
+    campaign_replacement: async ({ repos, task }): Promise<Record<string, unknown>> => {
+      const candidates = repos.campaigns.listByStatus("CANDIDATE");
+      const maxActive = repos.settings.getNumber("capacity.max_active_campaigns") ?? 5;
+      const activeCount = repos.campaigns.list().filter((c) => ["ACTIVE", "CONTENT_PLANNING", "CONTENT_CREATING", "COMPLIANCE_REVIEW", "READY_TO_PUBLISH", "PUBLISHED", "SUBMITTED", "UNDER_REVIEW", "EARNING"].includes(c.status)).length;
+      const available = Math.max(0, maxActive - activeCount);
+      if (available === 0 || candidates.length === 0) {
+        return { ok: true, reason: `No replacement needed (active ${activeCount}/${maxActive}, candidates ${candidates.length})` };
+      }
+      // Score candidates by latest total score; pick the top eligible.
+      const scores = repos.intelligence.latestScoreByCampaign();
+      const ranked = candidates
+        .map((c) => ({ campaign: c, score: scores.get(c.id) }))
+        .filter((x) => x.score && x.score.totalScore !== null)
+        .sort((a, b) => (b.score!.totalScore ?? 0) - (a.score!.totalScore ?? 0));
+      const recommendations: Array<{ campaignId: string; name: string; score: number; reason: string }> = [];
+      for (const { campaign, score } of ranked.slice(0, available)) {
+        const trust = score?.trustScore ?? 0;
+        const total = score?.totalScore ?? 0;
+        // Replacement respects trust/economic/capacity constraints — at
+        // autonomy level 2 a human still approves the actual join.
+        if (trust < 40 || total < 50) {
+          recommendations.push({ campaignId: campaign.id, name: campaign.name, score: total, reason: `Skipped (trust ${trust} < 40 or total ${total} < 50)` });
+          continue;
+        }
+        recommendations.push({ campaignId: campaign.id, name: campaign.name, score: total, reason: `Recommended for human approval (autonomy level 2): total ${total}, trust ${trust}` });
+      }
+      repos.events.emitEvent({
+        eventType: "REPLACEMENT_EVALUATED",
+        actor: "agent:campaign_replacement",
+        correlationId: task.correlationId,
+        payload: { available, candidates: candidates.length, recommendations },
+      });
+      return { ok: true, available, candidates: candidates.length, recommendations };
     },
 
     /**
