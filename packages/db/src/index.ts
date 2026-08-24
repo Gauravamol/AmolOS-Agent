@@ -58,6 +58,18 @@ export {
   type PlatformPostRow,
   type AnalyticsSnapshotRow,
 } from "./publishing.js";
+export {
+  CampaignTaskRepo,
+  ToolchainPlanRepo,
+  HumanCheckpointRepo,
+  MonetizationRepo,
+  EmailClassificationRepo,
+  type CampaignTaskRow,
+  type ToolchainPlanRow,
+  type HumanCheckpointRow,
+  type MonetizationAssessmentRow,
+  type EmailClassificationRow,
+} from "./operations.js";
 
 /** Convenience container wiring all repositories to one database handle. */
 import type { DbHandle } from "./client.js";
@@ -72,6 +84,7 @@ import { ContentRepo } from "./content.js";
 import { AudienceRepo, LlmExecutionRepo } from "./observability-content.js";
 import { ResearchRepo, SelfEvaluationRepo, LearningRepo } from "./research.js";
 import { PlatformPostRepo, AnalyticsRepo } from "./publishing.js";
+import { CampaignTaskRepo, ToolchainPlanRepo, HumanCheckpointRepo, MonetizationRepo, EmailClassificationRepo } from "./operations.js";
 import { StateMachineService } from "@amolos/core";
 import { createStateMachineStore } from "./state-machine-store.js";
 
@@ -95,6 +108,11 @@ export interface Repos {
   learning: LearningRepo;
   platformPosts: PlatformPostRepo;
   analytics: AnalyticsRepo;
+  campaignTasks: CampaignTaskRepo;
+  toolchainPlans: ToolchainPlanRepo;
+  humanCheckpoints: HumanCheckpointRepo;
+  monetization: MonetizationRepo;
+  emailClassifications: EmailClassificationRepo;
 }
 
 export function createRepos(handle: DbHandle): Repos {
@@ -120,5 +138,10 @@ export function createRepos(handle: DbHandle): Repos {
     learning: new LearningRepo(handle.db),
     platformPosts: new PlatformPostRepo(handle.db),
     analytics: new AnalyticsRepo(handle.db),
+    campaignTasks: new CampaignTaskRepo(handle.db),
+    toolchainPlans: new ToolchainPlanRepo(handle.db),
+    humanCheckpoints: new HumanCheckpointRepo(handle.db),
+    monetization: new MonetizationRepo(handle.db),
+    emailClassifications: new EmailClassificationRepo(handle.db),
   };
 }

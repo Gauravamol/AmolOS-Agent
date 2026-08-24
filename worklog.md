@@ -94,3 +94,37 @@ Stage Summary:
 - Real verified capabilities: SSRF protection (tested with mocked + real DNS), ffmpeg video inspection (real, black-frame detected on a generated video), YouTube publishing (mocked API), Instagram publishing (mocked API), analytics normalization (tested).
 - Honest gaps: no live YouTube/Instagram credentials → REQUIRES_CREDENTIALS; Instagram requires public media URL (Graph API limitation); analytics empty without tokens (INSUFFICIENT_DATA, never fabricated); campaign replacement recommends but does not auto-join at autonomy level 2.
 - Next: Phase 6 — submissions & proof management.
+
+---
+Task ID: 5
+Agent: main (Super Z)
+Task: Phase 5 CRITICAL ADDENDUM — Open-Ended Campaign Task Intelligence + Dynamic Toolchain + Account/Email/Monetization Intelligence (merged into the existing Phase 5 implementation; NOT a restart).
+
+Work Log:
+- INSPECT: reviewed the committed Phase 5 base (video inspection, SSRF, publishing, analytics, idempotency — 208 tests). Gap analysis against the 34-section addendum: open-ended task reasoning, dynamic tool registry/toolchain selection, provider fallback, podcast clipping, account/email/payment intelligence, monetization EV/hour, formalized human escalation — all missing.
+- Built @amolos/operations (11 modules):
+  - task-intelligence.ts: TaskIntelligenceEngine — 35 task types, 40+ capability fingerprints, occurrence-counted deterministic signals (multi-keyword intents outrank single), prohibited-capability detection (dropping prohibited candidates, e.g. "do not generate" removes AI_GENERATED_*), unknown → OTHER + ambiguity. Reasoning order: WHAT → HOW.
+  - task-requirements.ts: TaskRequirementCompiler — objective/inputs/outputs/tools/platform/account/credentials/email/content-mode/deadline/quality/rules/submission/constraints/prohibited/unknowns/confidence/evidence, every field OBSERVED/INFERRED/UNKNOWN-tagged; word-numbers ("five clips") normalized.
+  - tool-registry.ts: unified ToolRegistry (capability + category indexes, idempotent registration); default stack registers 17 tools incl. zai.asr + amolos.highlight_ranker; new providers register without core changes.
+  - toolchain-selector.ts: greedy MULTI-TOOL composition per capability group (Transcriber + HighlightRanker + VideoEditor + Inspector chains); zero-cost-first ordering; live-status probing (credentials/health/quota); honest UNSUPPORTED when no tool exists; ToolFailureHandler persists fallback decisions.
+  - podcast-clipping.ts: transcription → candidate segments → evidence-based ranking (topic/opening/density/emotion/novelty/QA/audience, explainable rationale per clip) → extraction → 9:16 → captions → inspection; HUMAN_ACTION_REQUIRED without ASR.
+  - account-requirements.ts: AccountRequirementAnalyzer + AccountCreationSafety (never bypass CAPTCHA/OTP/2FA/identity/payment/anti-abuse; evasion always refused).
+  - email-intelligence.ts: EmailIntelligenceEngine (8 classes, campaign/account association, action items) + EmailIdentityProvisioning (authorized-mechanism-only).
+  - monetization.ts: EV/hour = expected_reward/(effort + cost-hours); approval probability from trust/risk; dominant objective separation (CAMPAIGN_REWARD vs AUDIENCE_GROWTH vs PLATFORM_MONETIZATION); unknowns surfaced.
+  - human-escalation.ts: HumanEscalationEngine + ResumeGuard — precise per-reason question templates, workflow_state persisted, empty responses cannot resume.
+  - payment-safety.ts: PaymentSafety — never auto-spends; AUTHORIZED only with explicit enablement + provider allow-list + transaction/daily limits; REFUSED for non-allowed providers.
+  - live-verification.ts + provenance.ts: honest IMPLEMENTED/TESTED/VERIFIED/LIVE_VERIFIED matrix (16 capabilities); derivation-chain provenance with validation.
+- DB migration 0004: campaign_tasks, toolchain_plans, human_checkpoints, monetization_assessments, email_classifications + 5 repos wired into Repos.
+- Agent: 3 new jobs — task_intelligence (chained from requirement_compilation; compiles task → selects toolchain → persists checkpoint on ambiguity → chains monetization), monetization_assessment (EV/hour, honest nulls), email_classification (GmailReader when connected, honest skip otherwise). Scheduler recurring email scan.
+- Dashboard: /tasks rewritten (task intelligence + composed toolchains + worker queue), new /human-checkpoints (open/resolved), /accounts (connections + safety policy), /analytics (+ monetization EV/hour panel). Nav updated.
+- Tests: tests/phase5-addendum.test.ts — the 12 addendum E2E scenarios (provided-content, AI-video, podcast-clipping incl. real pipeline run with mocked ASR+ffmpeg, hybrid, video-editing, account-signup, OTP pause/resume, payment approval, ambiguous, unsupported-tool, provider-failure-fallback, quality-failure escalation) + monetization (low-effort beats high-CPM), email intelligence, provenance, evidence-preservation suites. campaigns.test.ts updated for the 6-job chain + task/monetization assertions.
+- Selector fixes during testing: multi-tool composition (allCaps single-tool requirement blocked downloader+analyzer chains), UNSUPPORTED vs REQUIRES_CREDENTIALS disambiguation, ffmpeg CAPTIONS advertisement, signal-pattern tightening (podcast needs clipping context; provided-content needs supplied/provided verb).
+- Gates: 230/230 tests, typecheck, lint (0 errors), build — all green.
+- LIVE E2E (real dashboard + agent + SQLite): podcast campaign → intake → scoring → compilation → research → task_intelligence → monetization, all SUCCEEDED. Task = PODCAST_CLIPPING (100% conf). Toolchain READY/100%: TRANSCRIPTION composed as amolos.highlight_ranker + zai.asr; CLIP_EXTRACTION ffmpeg.video_editor; VIDEO_SELF_INSPECTION ffmpeg.video_inspector; unsatisfied=[]. Genuine tie with SHORTS_REELS_CREATION → OPEN TASK_TYPE_AMBIGUITY checkpoint persisted with precise question + workflow state. Monetization honest: EV/hour $0.00 (no view estimate — unknown stays unknown), unknowns listed. Dashboard /tasks + /human-checkpoints render the live data.
+
+Stage Summary:
+- The agent now reasons "WHAT does the campaign want?" before "HOW?": arbitrary task briefs compile into structured requirements with preserved evidence, and the best compatible multi-tool chain is selected zero-cost-first with honest gaps.
+- Never-guess guarantees enforced end-to-end: UNKNOWN never becomes fact; ambiguity/OTP/CAPTCHA/payment/identity all pause at exact checkpoints with resumable state; payment requires explicit authorization; account creation refuses evasion; provided content is never auto-replaced.
+- Milestone commit: phase-5-addendum-open-ended-task-intelligence.
+- Honest gaps: zai.asr descriptor registered but the ASR port in VideoSelfInspector is still null (wiring is Phase 6 work); YouTube/Instagram still REQUIRES_CREDENTIALS (mocked-tested only); email classification live path requires Gmail OAuth.
+- Next: Phase 6 — submissions & proof management.

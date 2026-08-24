@@ -65,6 +65,16 @@ repos.tasks.enqueue({
   idempotencyKey: expiryIdem,
 });
 
+// Phase 5 addendum: email intelligence every 10 minutes (skips honestly
+// when Gmail is not connected — never fabricates classifications).
+const emailIdem = `email_classification:${Math.floor(Date.now() / 600_000)}`;
+repos.tasks.enqueue({
+  jobType: "email_classification",
+  correlationId: `email-${emailIdem}`,
+  idempotencyKey: emailIdem,
+  payload: {},
+});
+
 scheduler.start(2000);
 console.log(`[agent] worker ${scheduler.workerId} running on ${redactString(env.DATABASE_PATH)}`);
 
@@ -115,6 +125,16 @@ async function scheduleRecurring(): Promise<void> {
       jobType: "campaign_expiry_check",
       correlationId: `expiry-${idem}`,
       idempotencyKey: idem,
+    });
+  }, 10 * 60_000).unref?.();
+
+  setInterval(() => {
+    const idem = `email_classification:${Math.floor(Date.now() / 600_000)}`;
+    repos.tasks.enqueue({
+      jobType: "email_classification",
+      correlationId: `email-${idem}`,
+      idempotencyKey: idem,
+      payload: {},
     });
   }, 10 * 60_000).unref?.();
 

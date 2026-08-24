@@ -14,6 +14,7 @@ export default async function AnalyticsPage() {
   ];
   const snapshots = repos.analytics.listRecent(100);
   const campaigns = new Map(repos.campaigns.list().map((c) => [c.id, c.name]));
+  const monetization = repos.monetization.listRecent(50);
 
   return (
     <div>
@@ -41,6 +42,41 @@ export default async function AnalyticsPage() {
             </table>
           </div>
         ))}
+      </div>
+
+      <div className="panel">
+        <h3>Monetization assessments (EV/hour — advertised CPM is not guaranteed income)</h3>
+        <p style={{ color: "var(--muted)", fontSize: 13, marginTop: 0 }}>
+          Expected value per hour accounts for approval probability, production effort, and tool
+          cost. Campaign reward and platform monetization are separate objectives; campaign
+          compliance has priority over speculative monetization optimization.
+        </p>
+        {monetization.length === 0 ? (
+          <div className="empty">No assessments yet — run after task intelligence compiles a campaign.</div>
+        ) : (
+          <table>
+            <thead>
+              <tr><th>Campaign</th><th>Advertised</th><th>Approval p</th><th>Effort</th><th>Expected reward</th><th>EV / hour</th><th>Objective</th><th>Unknowns</th></tr>
+            </thead>
+            <tbody>
+              {monetization.map((m) => {
+                const unknowns = JSON.parse(m.unknowns) as string[];
+                return (
+                  <tr key={m.id}>
+                    <td><Link href={`/campaigns/${m.campaignId}`}>{campaigns.get(m.campaignId) ?? m.campaignId.slice(0, 8)}</Link></td>
+                    <td>{m.advertisedRewardCents != null ? `$${(m.advertisedRewardCents / 100).toFixed(2)}` : "UNKNOWN"}</td>
+                    <td>{(m.approvalProbability / 100).toFixed(2)}</td>
+                    <td>{m.productionEffortHours}h</td>
+                    <td>${(m.expectedRewardCents / 100).toFixed(2)}</td>
+                    <td><strong>${(m.expectedValuePerHourCents / 100).toFixed(2)}/h</strong></td>
+                    <td><span className="badge">{m.dominantObjective}</span></td>
+                    <td style={{ fontSize: 11, color: "var(--muted)", maxWidth: 200 }}>{unknowns.join(", ") || "—"}</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        )}
       </div>
 
       <div className="panel">

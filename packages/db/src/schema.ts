@@ -618,3 +618,128 @@ export const analyticsSnapshots = sqliteTable(
     index("analytics_campaign_idx").on(t.campaignId),
   ],
 );
+// ---------------------------------------------------------------------------
+// Phase 5 addendum: open-ended task intelligence, dynamic toolchain,
+// human checkpoints, monetization assessments, email classifications.
+// ---------------------------------------------------------------------------
+
+export const campaignTasks = sqliteTable(
+  "campaign_tasks",
+  {
+    id: text("id").primaryKey(),
+    campaignId: text("campaign_id")
+      .notNull()
+      .references(() => campaigns.id),
+    taskType: text("task_type").notNull(), // TaskType (OTHER = fallback)
+    candidateTaskTypes: text("candidate_task_types").notNull().default("[]"), // JSON
+    requiredCapabilities: text("required_capabilities").notNull().default("[]"), // JSON
+    platformCapabilities: text("platform_capabilities").notNull().default("[]"), // JSON
+    prohibitedCapabilities: text("prohibited_capabilities").notNull().default("[]"), // JSON
+    evidence: text("evidence").notNull().default("[]"), // JSON signals
+    confidence: integer("confidence").notNull().default(0),
+    reasoning: text("reasoning").notNull().default(""),
+    ambiguities: text("ambiguities").notNull().default("[]"), // JSON
+    requirements: text("requirements").notNull().default("{}"), // JSON CompiledTaskRequirements
+    humanActionRequired: integer("human_action_required").notNull().default(0),
+    humanActionReason: text("human_action_reason"),
+    status: text("status").notNull().default("COMPILED"), // COMPILED | TOOLCHAIN_SELECTED | EXECUTING | BLOCKED | DONE
+    correlationId: text("correlation_id").notNull(),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (t) => [
+    index("campaign_task_campaign_idx").on(t.campaignId),
+    uniqueIndex("campaign_task_unique").on(t.campaignId, t.taskType),
+  ],
+);
+
+export const toolchainPlans = sqliteTable(
+  "toolchain_plans",
+  {
+    id: text("id").primaryKey(),
+    taskId: text("task_id").references(() => campaignTasks.id),
+    campaignId: text("campaign_id").references(() => campaigns.id),
+    selections: text("selections").notNull().default("[]"), // JSON ToolSelection[]
+    unsatisfiedCapabilities: text("unsatisfied_capabilities").notNull().default("[]"), // JSON
+    status: text("status").notNull(), // READY | REQUIRES_CREDENTIALS | REQUIRES_EXTERNAL_SERVICE | PAYMENT_AUTHORIZATION_REQUIRED | HUMAN_ACTION_REQUIRED
+    estimatedCostClass: text("estimated_cost_class").notNull().default("FREE"),
+    confidence: integer("confidence").notNull().default(0),
+    reasoning: text("reasoning").notNull().default(""),
+    decisionLog: text("decision_log").notNull().default("[]"), // JSON
+    correlationId: text("correlation_id").notNull(),
+    createdAt: text("created_at").notNull(),
+  },
+  (t) => [index("toolchain_task_idx").on(t.taskId)],
+);
+
+export const humanCheckpoints = sqliteTable(
+  "human_checkpoints",
+  {
+    id: text("id").primaryKey(),
+    campaignId: text("campaign_id").references(() => campaigns.id),
+    taskId: text("task_id"),
+    correlationId: text("correlation_id").notNull(),
+    checkpoint: text("checkpoint").notNull(),
+    reason: text("reason").notNull(), // EscalationReason
+    question: text("question").notNull(),
+    requiredInput: text("required_input").notNull(),
+    workflowState: text("workflow_state").notNull().default("{}"), // JSON
+    resolvedAt: text("resolved_at"),
+    response: text("response"),
+    resumeOutcome: text("resume_outcome"), // RESUMED | CANCELLED | ESCALATED_FURTHER
+    createdAt: text("created_at").notNull(),
+  },
+  (t) => [index("human_checkpoint_campaign_idx").on(t.campaignId), index("human_checkpoint_open_idx").on(t.resolvedAt)],
+);
+
+export const monetizationAssessments = sqliteTable(
+  "monetization_assessments",
+  {
+    id: text("id").primaryKey(),
+    campaignId: text("campaign_id")
+      .notNull()
+      .references(() => campaigns.id),
+    advertisedRewardCents: integer("advertised_reward_cents"),
+    approvalProbability: integer("approval_probability").notNull().default(0), // 0..100
+    productionEffortHours: integer("production_effort_hours").notNull().default(0),
+    productionTimeHours: integer("production_time_hours").notNull().default(0),
+    toolCostCents: integer("tool_cost_cents").notNull().default(0),
+    expectedRewardCents: integer("expected_reward_cents").notNull().default(0),
+    expectedValuePerHourCents: integer("expected_value_per_hour_cents").notNull().default(0),
+    audienceFitScore: integer("audience_fit_score"),
+    reachPotentialScore: integer("reach_potential_score").notNull().default(0),
+    reuseValueScore: integer("reuse_value_score").notNull().default(0),
+    platformMonetizationPotential: integer("platform_monetization_potential").notNull().default(0),
+    campaignDurationDays: integer("campaign_duration_days"),
+    accountEligibility: integer("account_eligibility").notNull().default(0),
+    risk: integer("risk").notNull().default(0),
+    confidence: integer("confidence").notNull().default(0),
+    dominantObjective: text("dominant_objective").notNull().default("CAMPAIGN_REWARD"),
+    reasoning: text("reasoning").notNull().default(""),
+    unknowns: text("unknowns").notNull().default("[]"), // JSON
+    correlationId: text("correlation_id").notNull(),
+    createdAt: text("created_at").notNull(),
+  },
+  (t) => [index("monetization_campaign_idx").on(t.campaignId)],
+);
+
+export const emailClassifications = sqliteTable(
+  "email_classifications",
+  {
+    id: text("id").primaryKey(),
+    messageId: text("message_id").notNull(),
+    subject: text("subject").notNull(),
+    receivedAt: text("received_at").notNull(),
+    snippet: text("snippet").notNull().default(""),
+    classification: text("classification").notNull(), // EmailClass
+    campaignId: text("campaign_id").references(() => campaigns.id),
+    accountProvider: text("account_provider"),
+    confidence: integer("confidence").notNull().default(0),
+    reasoning: text("reasoning").notNull().default(""),
+    actionItems: text("action_items").notNull().default("[]"), // JSON
+    containsVerificationCode: integer("contains_verification_code").notNull().default(0),
+    correlationId: text("correlation_id").notNull(),
+    createdAt: text("created_at").notNull(),
+  },
+  (t) => [uniqueIndex("email_message_unique").on(t.messageId), index("email_campaign_idx").on(t.campaignId)],
+);

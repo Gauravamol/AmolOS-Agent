@@ -34,11 +34,22 @@ describe("campaign intake pipeline (agent integration)", () => {
     });
 
     const scheduler = new Scheduler(db.repos, createJobHandlers(), { workerId: "test-worker" });
-    // One tick runs intake, chained scoring, requirement compilation AND
-    // campaign research (the Phase 4 chain).
+    // One tick runs intake, chained scoring, requirement compilation,
+    // campaign research (Phase 4 chain), task intelligence + monetization
+    // assessment (Phase 5 addendum chain).
     const { claimed, executed } = await scheduler.tick();
-    expect(claimed).toBe(4);
-    expect(executed).toBe(4);
+    expect(claimed).toBe(6);
+    expect(executed).toBe(6);
+
+    // The Phase 5 addendum chain compiled the campaign into a structured task.
+    const campaignTasks = db.repos.campaignTasks.listByCampaign(campaign.id);
+    expect(campaignTasks.length).toBeGreaterThan(0);
+    const taskRow = campaignTasks[0]!;
+    expect(taskRow.taskType).toBeTruthy();
+    expect(taskRow.requiredCapabilities).toBeTruthy();
+    // Monetization assessment was recorded (honest EV/hour).
+    const monetization = db.repos.monetization.listByCampaign(campaign.id);
+    expect(monetization.length).toBeGreaterThan(0);
 
     const after = db.repos.campaigns.getById(campaign.id);
     expect(["ANALYZING", "CANDIDATE", "PAUSED"]).toContain(after?.status);

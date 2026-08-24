@@ -36,6 +36,7 @@ import {
   InstagramProvider,
   YouTubeAnalyticsAdapter,
   InstagramAnalyticsAdapter,
+  GmailReader,
   buildSnapshot,
   type PublishingProvider,
   type AnalyticsAdapter,
@@ -59,6 +60,16 @@ import {
   type VideoVisionPort,
   type VideoAsrPort,
 } from "@amolos/content";
+import {
+  TaskIntelligenceEngine,
+  TaskRequirementCompiler,
+  ToolchainSelector,
+  buildDefaultToolRegistry,
+  MonetizationIntelligenceEngine,
+  EmailIntelligenceEngine,
+  HumanEscalationEngine,
+} from "@amolos/operations";
+import type { CampaignScoreResult } from "@amolos/intelligence";
 import { readFile } from "node:fs/promises";
 
 export interface JobContext {
@@ -214,6 +225,14 @@ export function createJobHandlers(deps: JobDeps = { llm: null }): Record<string,
       ? (selectedVideoCandidate as import("@amolos/content").VideoProvider)
       : null;
   const generationWorkflow = new ContentGenerationWorkflow(selectedImageProvider, selectedVideoProvider);
+  // Phase 5 addendum: open-ended task intelligence + dynamic toolchain + monetization.
+  const taskEngine = new TaskIntelligenceEngine();
+  const taskCompiler = new TaskRequirementCompiler();
+  const toolRegistry = buildDefaultToolRegistry();
+  const toolchainSelector = new ToolchainSelector({ registry: toolRegistry, probeLive: false });
+  const monetizationEngine = new MonetizationIntelligenceEngine();
+  const emailEngine = new EmailIntelligenceEngine();
+  const escalationEngine = new HumanEscalationEngine();
 
   /** Compile requirements + classify mode + build execution plan for a campaign. */
   const compileCampaignRequirements = async (
@@ -355,6 +374,15 @@ export function createJobHandlers(deps: JobDeps = { llm: null }): Record<string,
       correlationId,
       campaignId,
       idempotencyKey: `campaign_research:${campaignId}`,
+      payload: { campaignId },
+    });
+
+    // Phase 5 addendum chain: open-ended task intelligence + toolchain selection.
+    await repos.tasks.enqueue({
+      jobType: "task_intelligence",
+      correlationId,
+      campaignId,
+      idempotencyKey: `task_intelligence:${campaignId}`,
       payload: { campaignId },
     });
 
@@ -1766,6 +1794,322 @@ export function createJobHandlers(deps: JobDeps = { llm: null }): Record<string,
         storyDecision: storyDecision.reason,
         organicBalance: balance.reason,
       };
+    },
+
+    /**
+     * task_intelligence (Phase 5 addendum §1–§7): open-ended task reasoning.
+     * WHAT does the campaign want? → compile task requirements → select the
+     * best compatible toolchain → persist human checkpoints when blocked.
+     */
+    task_intelligence: async ({ repos, task, payload }): Promise<Record<string, unknown>> => {
+      const campaignId = String(payload.campaignId ?? "");
+      const correlationId = task.correlationId;
+      if (!campaignId) return { ok: true, skipped: true, reason: "no campaignId in payload" };
+      const campaign = repos.campaigns.getById(campaignId);
+      if (!campaign) return { ok: true, skipped: true, reason: "campaign not found" };
+      const platforms = JSON.parse(campaign.platforms) as string[];
+      const text = campaignText(campaign);
+
+      // 1–2. Understand the task from natural-language instructions.
+      const intelligence = taskEngine.analyze({ campaignText: text, platforms, rewardModel: campaign.rewardModel });
+      // 3. Compile structured task requirements (OBSERVED/INFERRED/UNKNOWN preserved).
+      const requirements = taskCompiler.compile({
+        campaignId,
+        campaignText: text,
+        intelligence,
+        platforms,
+        deadline: campaign.deadline,
+        rewardModel: campaign.rewardModel,
+      });
+
+      // Persist the compiled task.
+      const taskRow = repos.campaignTasks.upsert({
+        campaignId,
+        taskType: intelligence.taskType,
+        candidateTaskTypes: intelligence.candidateTaskTypes,
+        requiredCapabilities: intelligence.requiredCapabilities,
+        platformCapabilities: intelligence.platformCapabilities,
+        prohibitedCapabilities: intelligence.prohibitedCapabilities,
+        evidence: intelligence.evidence,
+        confidence: intelligence.confidence,
+        reasoning: intelligence.reasoning,
+        ambiguities: intelligence.ambiguities,
+        requirements: requirements as unknown as Record<string, unknown>,
+        humanActionRequired: requirements.humanActionRequired,
+        humanActionReason: requirements.humanActionReason,
+        status: "COMPILED",
+        correlationId,
+      });
+      repos.events.emitEvent({
+        eventType: "TASK_COMPILED",
+        actor: "agent:task_intelligence",
+        correlationId,
+        campaignId,
+        payload: {
+          taskType: intelligence.taskType,
+          confidence: intelligence.confidence,
+          requiredCapabilities: intelligence.requiredCapabilities,
+          prohibited: intelligence.prohibitedCapabilities,
+          ambiguities: intelligence.ambiguities,
+          humanActionRequired: requirements.humanActionRequired,
+        },
+      });
+
+      // 4–10. Dynamic toolchain selection (zero-cost-first, compose multi-tool chains).
+      const plan = await toolchainSelector.select({ ...requirements, taskId: taskRow.id, campaignId });
+      repos.toolchainPlans.insert({
+        taskId: taskRow.id,
+        campaignId,
+        selections: plan.selections as unknown as Array<Record<string, unknown>>,
+        unsatisfiedCapabilities: plan.unsatisfiedCapabilities,
+        status: plan.status,
+        estimatedCostClass: plan.estimatedCostClass,
+        confidence: plan.confidence,
+        reasoning: plan.reasoning,
+        decisionLog: plan.decisionLog,
+        correlationId,
+      });
+      repos.campaignTasks.updateStatus(
+        taskRow.id,
+        plan.status === "READY" ? "TOOLCHAIN_SELECTED" : "BLOCKED",
+      );
+      repos.events.emitEvent({
+        eventType: "TOOLCHAIN_SELECTED",
+        actor: "agent:task_intelligence",
+        correlationId,
+        campaignId,
+        payload: {
+          status: plan.status,
+          selections: plan.selections.map((s) => ({
+            group: s.capabilityGroup,
+            tools: s.tools.map((t) => t.tool.id),
+            status: s.status,
+            costClass: s.costClass,
+          })),
+          unsatisfied: plan.unsatisfiedCapabilities,
+          estimatedCostClass: plan.estimatedCostClass,
+        },
+      });
+
+      // Human escalation for ambiguous tasks (§20–§21): persist a checkpoint
+      // so the workflow resumes from the exact pause point after the user acts.
+      if (requirements.humanActionRequired) {
+        const cp = escalationEngine.pause({
+          campaignId,
+          taskId: taskRow.id,
+          correlationId,
+          checkpoint: "TASK_COMPILATION",
+          reason: intelligence.ambiguities.length > 0 ? "TASK_TYPE_AMBIGUITY" : "LOW_CONFIDENCE",
+          question: intelligence.reasoning,
+          requiredInput: "task type / workflow confirmation",
+          workflowState: { taskType: intelligence.taskType, candidates: intelligence.candidateTaskTypes, confidence: intelligence.confidence },
+        });
+        repos.humanCheckpoints.pause({
+          campaignId,
+          taskId: taskRow.id,
+          correlationId,
+          checkpoint: cp.checkpoint,
+          reason: cp.reason,
+          question: cp.question,
+          requiredInput: cp.requiredInput,
+          workflowState: cp.workflowState,
+        });
+        repos.events.emitEvent({
+          eventType: "HUMAN_ACTION_REQUIRED",
+          actor: "agent:task_intelligence",
+          correlationId,
+          campaignId,
+          payload: { checkpoint: "TASK_COMPILATION", reason: cp.reason, question: cp.question },
+        });
+      }
+
+      // Chain monetization assessment (§17) — honest EV/hour, not just CPM.
+      await repos.tasks.enqueue({
+        jobType: "monetization_assessment",
+        correlationId,
+        campaignId,
+        idempotencyKey: `monetization_assessment:${campaignId}`,
+        payload: { campaignId },
+      });
+
+      return {
+        ok: true,
+        taskType: intelligence.taskType,
+        confidence: intelligence.confidence,
+        toolchainStatus: plan.status,
+        selectedTools: plan.selections.flatMap((s) => s.tools.map((t) => t.tool.id)),
+        unsatisfied: plan.unsatisfiedCapabilities.length,
+        humanActionRequired: requirements.humanActionRequired,
+      };
+    },
+
+    /**
+     * monetization_assessment (Phase 5 addendum §17, §19): EV/hour evaluation
+     * with approval probability, effort and tool cost. Campaign reward and
+     * platform monetization are separate objectives; CPM is not guaranteed income.
+     */
+    monetization_assessment: async ({ repos, task, payload }): Promise<Record<string, unknown>> => {
+      const campaignId = String(payload.campaignId ?? "");
+      const correlationId = task.correlationId;
+      if (!campaignId) return { ok: true, skipped: true, reason: "no campaignId in payload" };
+      const campaign = repos.campaigns.getById(campaignId);
+      if (!campaign) return { ok: true, skipped: true, reason: "campaign not found" };
+
+      // Reuse the Phase 2 score when available (trust/risk feed approval probability).
+      const scoreRow = repos.intelligence.getLatestScore(campaignId);
+      const rules = repos.intelligence.getRules(campaignId).map((r) => ({
+        ruleKey: r.ruleKey,
+        value: r.value ?? "",
+        evidence: r.evidence as "OBSERVED" | "INFERRED" | "UNKNOWN",
+        sourceReference: r.sourceReference,
+      }));
+      const campaignScore: CampaignScoreResult | null = scoreRow
+        ? {
+            trustScore: scoreRow.trustScore ?? 50,
+            economicScore: scoreRow.economicScore,
+            effortScore: scoreRow.effortScore ?? 50,
+            riskScore: scoreRow.riskScore ?? 50,
+            audienceFitScore: scoreRow.audienceFitScore,
+            totalScore: scoreRow.totalScore,
+            reasoning: scoreRow.reasoning ?? "",
+            confidence: scoreRow.confidence ?? 50,
+            hardRiskFlags: [],
+          }
+        : null;
+
+      // Effort estimate from the Phase 2 effort score (0..100 → 0.5..20 hours).
+      const effortHours = scoreRow?.effortScore != null ? Math.max(0.5, (scoreRow.effortScore / 100) * 20) : 4;
+      const campaignDurationDays = campaign.deadline
+        ? Math.max(1, Math.round((new Date(campaign.deadline).getTime() - new Date(campaign.createdAt).getTime()) / 86_400_000))
+        : null;
+
+      const assessment = monetizationEngine.assess({
+        cpmAdvertised: campaign.cpmAdvertised,
+        estimatedViews: null, // honest: no analytics history yet — unknown stays unknown
+        fixedRewardCents: null,
+        productionEffortHours: effortHours,
+        productionTimeHours: effortHours * 2,
+        toolCostCents: 0, // zero-cost-first: only free/local providers selected
+        audienceFitScore: null, // INSUFFICIENT_DATA until analytics phase accumulates
+        reachPotentialScore: 50,
+        reuseValueScore: 40,
+        platformMonetizationPotential: 50,
+        campaignDurationDays,
+        accountEligibility: 80,
+        riskScore: scoreRow?.riskScore ?? 50,
+        campaignScore,
+        rules,
+      });
+
+      repos.monetization.insert({
+        campaignId,
+        advertisedRewardCents: assessment.advertisedRewardCents,
+        approvalProbability: Math.round(assessment.approvalProbability * 100),
+        productionEffortHours: Math.round(assessment.productionEffortHours),
+        productionTimeHours: Math.round(assessment.productionTimeHours),
+        toolCostCents: assessment.toolCostCents,
+        expectedRewardCents: assessment.expectedRewardCents,
+        expectedValuePerHourCents: assessment.expectedValuePerHourCents,
+        audienceFitScore: assessment.audienceFitScore,
+        reachPotentialScore: assessment.reachPotentialScore,
+        reuseValueScore: assessment.reuseValueScore,
+        platformMonetizationPotential: assessment.platformMonetizationPotential,
+        campaignDurationDays: assessment.campaignDurationDays,
+        accountEligibility: assessment.accountEligibility,
+        risk: assessment.risk,
+        confidence: assessment.confidence,
+        dominantObjective: assessment.dominantObjective,
+        reasoning: assessment.reasoning,
+        unknowns: assessment.unknowns,
+        correlationId,
+      });
+      repos.events.emitEvent({
+        eventType: "MONETIZATION_ASSESSED",
+        actor: "agent:monetization_assessment",
+        correlationId,
+        campaignId,
+        payload: {
+          expectedValuePerHourCents: assessment.expectedValuePerHourCents,
+          approvalProbability: assessment.approvalProbability,
+          dominantObjective: assessment.dominantObjective,
+          unknowns: assessment.unknowns,
+        },
+      });
+
+      return {
+        ok: true,
+        evPerHourCents: assessment.expectedValuePerHourCents,
+        approvalProbability: assessment.approvalProbability,
+        dominantObjective: assessment.dominantObjective,
+        unknowns: assessment.unknowns,
+      };
+    },
+
+    /**
+     * email_classification (Phase 5 addendum §15): classify campaign-relevant
+     * emails and associate them with campaigns/accounts. Runs only when a
+     * Gmail connection is READY; otherwise reports REQUIRES_CREDENTIALS
+     * honestly and exits without fabricating data.
+     */
+    email_classification: async ({ repos, task }): Promise<Record<string, unknown>> => {
+      const correlationId = task.correlationId;
+      const gmail = repos.oauth.list().find((c) => c.provider === "gmail");
+      if (!gmail || gmail.status !== "CONNECTED") {
+        return {
+          ok: true,
+          skipped: true,
+          reason: `gmail connection status=${gmail?.status ?? "NOT_CONNECTED"} — email intelligence requires credentials`,
+        };
+      }
+      // Gmail is connected: fetch real campaign-relevant emails and classify.
+      // GmailReader reports its own honest status when credentials are absent.
+      const reader = new GmailReader();
+      const health = await reader.health();
+      if (!health.healthy) {
+        return { ok: true, skipped: true, reason: `gmail reader unhealthy: ${health.detail}` };
+      }
+      const fetched = await reader.fetchCampaignEmails();
+      // GmailMessageSummary has no messageId — synthesize a stable id per message.
+      const emails = fetched.map((m, i) => ({
+        messageId: `gmail:${m.receivedAt}:${i}:${m.subject.slice(0, 40)}`,
+        subject: m.subject,
+        receivedAt: m.receivedAt,
+        snippet: m.snippet,
+      }));
+      const campaigns = repos.campaigns.list().map((c) => ({
+        id: c.id,
+        name: c.name,
+        keywords: (JSON.parse(c.platforms) as string[]).map((p) => p.toLowerCase()),
+      }));
+      const accounts = repos.oauth.list().map((c) => ({ provider: c.provider, accountName: c.accountName ?? undefined }));
+      const classified = emailEngine.classify({ emails, campaigns, accounts });
+      for (const c of classified) {
+        repos.emailClassifications.upsert({
+          messageId: c.messageId,
+          subject: c.subject,
+          receivedAt: c.receivedAt,
+          snippet: c.snippet,
+          classification: c.classification,
+          campaignId: c.campaignId,
+          accountProvider: c.accountProvider,
+          confidence: c.confidence,
+          reasoning: c.reasoning,
+          actionItems: c.actionItems,
+          containsVerificationCode: c.containsVerificationCode,
+          correlationId,
+        });
+      }
+      repos.events.emitEvent({
+        eventType: "EMAILS_CLASSIFIED",
+        actor: "agent:email_classification",
+        correlationId,
+        payload: {
+          fetched: emails.length,
+          classified: classified.length,
+          verificationEmails: classified.filter((c) => c.classification === "VERIFICATION").length,
+        },
+      });
+      return { ok: true, fetched: emails.length, classified: classified.length };
     },
   };
 }
