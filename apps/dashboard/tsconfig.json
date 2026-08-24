@@ -1,7 +1,11 @@
 {
   "compilerOptions": {
     "target": "ES2022",
-    "lib": ["dom", "dom.iterable", "esnext"],
+    "lib": [
+      "dom",
+      "dom.iterable",
+      "esnext"
+    ],
     "allowJs": false,
     "skipLibCheck": true,
     "strict": true,
@@ -13,19 +17,49 @@
     "isolatedModules": true,
     "jsx": "preserve",
     "incremental": true,
-    "plugins": [{ "name": "next" }],
+    "plugins": [
+      {
+        "name": "next"
+      }
+    ],
     "paths": {
-      "@/*": ["./src/*"],
-      "@amolos/core": ["../../packages/core/src/index.ts"],
-      "@amolos/db": ["../../packages/db/src/index.ts"],
-      "@amolos/security": ["../../packages/security/src/index.ts"],
-      "@amolos/integrations": ["../../packages/integrations/src/index.ts"],
-      "@amolos/config": ["../../packages/config/src/index.ts"],
-      "@amolos/intelligence": ["../../packages/intelligence/src/index.ts"],
-      "@amolos/content": ["../../packages/content/src/index.ts"],
-      "@amolos/research": ["../../packages/research/src/index.ts"]
+      "@/*": [
+        "./src/*"
+      ],
+      "@amolos/core": [
+        "../../packages/core/src/index.ts"
+      ],
+      "@amolos/db": [
+        "../../packages/db/src/index.ts"
+      ],
+      "@amolos/security": [
+        "../../packages/security/src/index.ts"
+      ],
+      "@amolos/integrations": [
+        "../../packages/integrations/src/index.ts"
+      ],
+      "@amolos/config": [
+        "../../packages/config/src/index.ts"
+      ],
+      "@amolos/intelligence": [
+        "../../packages/intelligence/src/index.ts"
+      ],
+      "@amolos/content": [
+        "../../packages/content/src/index.ts"
+      ],
+      "@amolos/research": [
+        "../../packages/research/src/index.ts"
+      ]
     }
   },
-  "include": ["next-env.d.ts", "**/*.ts", "**/*.tsx", ".next/types/**/*.ts"],
-  "exclude": ["node_modules"]
+  "include": [
+    "**/*.ts",
+    "**/*.tsx",
+    ".next/types/**/*.ts",
+    "next-env.d.ts",
+    ".next-prod/types/**/*.ts"
+  ],
+  "exclude": [
+    "node_modules"
+  ]
 }

@@ -12,7 +12,7 @@
   },
   "scripts": {
     "dev": "cd apps/dashboard && next dev -p 3000 2>&1 | tee ../../dev.log",
-    "build": "npm run build -w apps/dashboard",
+    "build": "NEXT_DIST_DIR=.next-prod npm run build -w apps/dashboard",
     "start": "npm run start -w apps/dashboard",
     "test": "vitest run",
     "typecheck": "tsc -p tsconfig.json --noEmit",

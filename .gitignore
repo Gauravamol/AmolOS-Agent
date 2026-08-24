@@ -46,3 +46,4 @@ local-*
 download/
 upload/
 tool-results/
+.next-prod

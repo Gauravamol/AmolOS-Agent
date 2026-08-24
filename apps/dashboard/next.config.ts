@@ -5,6 +5,12 @@ import { loadEnv } from "@amolos/config";
 // dashboard and agent share configuration without an extra dependency.
 
 const nextConfig: NextConfig = {
+  // Production verification builds can run while the dev server is live.
+  // Without a separate distDir, `next build` overwrites the dev server's
+  // .next chunks and the running server starts failing with
+  // "Cannot find module './NNN.js'" from webpack-runtime.js. Builds that
+  // set NEXT_DIST_DIR write elsewhere and never corrupt the dev runtime.
+  distDir: process.env.NEXT_DIST_DIR ?? ".next",
   transpilePackages: [
     "@amolos/config",
     "@amolos/intelligence",
