@@ -73,3 +73,24 @@ Stage Summary:
 - Generated asset: download/generated-lumen-lamp.jpg; screenshots: research-report.png, ai-campaign-full-pipeline.png.
 - Honest gaps: video generation provider verified as code+tests but not exercised live (long-running); JPEG perceptual hash unsupported (checksum-only near-dup for JPEG); postmortems INSUFFICIENT_DATA until analytics phase.
 - Next: Phase 5 — publishing & submissions (YouTube/Instagram OAuth, platform adapters, submission workflow).
+
+---
+Task ID: 4
+Agent: main (Super Z)
+Task: Phase 5 — Autonomous Content Operations + Publishing + Video Self-Inspection + Analytics + Learning.
+
+Work Log:
+- INSPECT: confirmed Phase 4 state (research, asset intelligence, real Z.AI image gen + vision self-eval); checked SDK audio.asr + video APIs.
+- Built SSRF-safe ResourceFetcher: DNS resolve + private-IP block (IPv4/IPv6/metadata) + redirect revalidation + size/MIME limits + magic-byte validation; injectable DNS for testing.
+- Video self-inspection: ffmpeg frame extraction (9 timestamps) + vision-on-frames (OCR + visual) + ASR audio transcript + black/frozen detection + hook analysis. Real ffmpeg tested.
+- Publishing providers: YouTubeProvider (official Data API v3 resumable upload + verify), InstagramProvider (Graph API two-phase container). Idempotency-keyed; honest REQUIRES_CREDENTIALS; no fake engagement.
+- Analytics: YouTubeAnalyticsAdapter + InstagramAnalyticsAdapter; append-only snapshots; performance normalization (YouTube views ≠ Instagram reach; likes comparable); engagement rate with INSUFFICIENT_DATA fallback.
+- Agent jobs: resource_download (SSRF), video_self_inspection (ffmpeg), publishing (official API + idempotency + verification + analytics chain), analytics_collection, campaign_expiry_check, campaign_replacement (trust/economic/capacity constraints).
+- Dashboard: /publishing (platform posts), /analytics (capabilities + normalized snapshots), /experiments.
+- DB migration 0003: platform_posts, analytics_snapshots.
+- Gates: 208/208 tests, typecheck, lint, build — all green. Committed phase-5-autonomous-content-operations.
+
+Stage Summary:
+- Real verified capabilities: SSRF protection (tested with mocked + real DNS), ffmpeg video inspection (real, black-frame detected on a generated video), YouTube publishing (mocked API), Instagram publishing (mocked API), analytics normalization (tested).
+- Honest gaps: no live YouTube/Instagram credentials → REQUIRES_CREDENTIALS; Instagram requires public media URL (Graph API limitation); analytics empty without tokens (INSUFFICIENT_DATA, never fabricated); campaign replacement recommends but does not auto-join at autonomy level 2.
+- Next: Phase 6 — submissions & proof management.
