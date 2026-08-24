@@ -24,7 +24,8 @@
       "@amolos/intelligence": ["packages/intelligence/src/index.ts"],
       "@amolos/content": ["packages/content/src/index.ts"],
       "@amolos/research": ["packages/research/src/index.ts"],
-      "@amolos/operations": ["packages/operations/src/index.ts"]
+      "@amolos/operations": ["packages/operations/src/index.ts"],
+      "@amolos/submission": ["packages/submission/src/index.ts"]
     }
   },
   "include": ["packages/**/*", "apps/agent/**/*", "scripts/**/*", "tests/**/*"],

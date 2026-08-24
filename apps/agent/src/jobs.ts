@@ -69,6 +69,31 @@ import {
   EmailIntelligenceEngine,
   HumanEscalationEngine,
 } from "@amolos/operations";
+import {
+  SubmissionRequirementCompiler,
+  ProofEngine,
+  DeadlineEngine,
+  CampaignCompletionEngine,
+  buildSubmissionPackage,
+  idempotencyDecision,
+  validateBeforeSubmission,
+  classifyRejection,
+  resubmissionDecision,
+  externalToSubmissionState,
+  mapExternalRewardSignal,
+  reconcileReward,
+  computeRewardEconomics,
+  buildCampaignPostmortem,
+  extractCampaignLearning,
+  computeSourceReliability,
+  selectReplacementCampaign,
+  isLegalSubmissionTransition,
+  isLegalRewardTransition,
+  type SubmissionProvider,
+  type SubmissionPackage,
+  type CompiledSubmissionRequirements,
+  type RewardState,
+} from "@amolos/submission";
 import type { CampaignScoreResult } from "@amolos/intelligence";
 import { readFile } from "node:fs/promises";
 
@@ -90,6 +115,8 @@ export interface JobDeps {
   publishers?: Record<string, PublishingProvider>;
   /** Phase 5 analytics adapters by platform. */
   analytics?: Record<string, AnalyticsAdapter>;
+  /** Phase 6 submission providers by platform (mock in tests; none live yet). */
+  submissionProviders?: Record<string, SubmissionProvider>;
 }
 
 /** Read decision thresholds from system_settings (validated, with defaults). */
@@ -233,6 +260,16 @@ export function createJobHandlers(deps: JobDeps = { llm: null }): Record<string,
   const monetizationEngine = new MonetizationIntelligenceEngine();
   const emailEngine = new EmailIntelligenceEngine();
   const escalationEngine = new HumanEscalationEngine();
+  // Phase 6: submission + proof + reward + completion engines.
+  const submissionCompiler = new SubmissionRequirementCompiler();
+  const proofEngine = new ProofEngine();
+  const deadlineEngine = new DeadlineEngine();
+  const completionEngine = new CampaignCompletionEngine();
+  /** Submission providers by platform. The Whop provider reports honest
+   * UNSUPPORTED (no public submission endpoint); the mock provider is
+   * clearly labeled MOCKED and only used when explicitly configured. */
+  const submissionProviders: Record<string, SubmissionProvider> =
+    deps.submissionProviders ?? {};
 
   /** Compile requirements + classify mode + build execution plan for a campaign. */
   const compileCampaignRequirements = async (
@@ -1532,6 +1569,14 @@ export function createJobHandlers(deps: JobDeps = { llm: null }): Record<string,
           idempotencyKey: `analytics:early:${result.platformPostId}`,
           payload: { campaignId, platform, platformPostId: result.platformPostId, ageLabel: "early" },
         });
+        // Phase 6: chain the submission pipeline after a verified publish.
+        await repos.tasks.enqueue({
+          jobType: "submission_pipeline",
+          correlationId: task.correlationId,
+          campaignId,
+          idempotencyKey: `submission_pipeline:${campaignId}`,
+          payload: { campaignId },
+        });
         return { ok: true, status: "PUBLISHED", platformPostId: result.platformPostId, url: result.url, verified: verification.exists };
       } catch (err) {
         const appErr = err as { code?: string; message?: string };
@@ -2110,6 +2155,991 @@ export function createJobHandlers(deps: JobDeps = { llm: null }): Record<string,
         },
       });
       return { ok: true, fetched: emails.length, classified: classified.length };
+    },
+
+    /**
+     * submission_pipeline (Phase 6 §1–§16): the autonomous campaign
+     * completion workflow for one campaign.
+     *
+     *   compile submission requirements → determine mode → collect proof →
+     *   verify proof → build package → validate → submit (idempotent) →
+     *   record external status → rejection analysis → remediation →
+     *   resubmission (bounded) → reward tracking.
+     *
+     * Never submits knowingly incomplete proof. Never fabricates anything.
+     */
+    submission_pipeline: async ({ repos, task, payload }): Promise<Record<string, unknown>> => {
+      const campaignId = String(payload.campaignId ?? "");
+      const correlationId = task.correlationId;
+      if (!campaignId) return { ok: true, skipped: true, reason: "no campaignId in payload" };
+      const campaign = repos.campaigns.getById(campaignId);
+      if (!campaign) return { ok: true, skipped: true, reason: "campaign not found" };
+      const platforms = JSON.parse(campaign.platforms) as string[];
+      const text = campaignText(campaign);
+
+      // 1. Compile submission requirements (§3) from Phase 2 rules.
+      const rules = repos.intelligence.getRules(campaignId).map((r) => ({
+        ruleKey: r.ruleKey,
+        value: r.value ?? "",
+        evidence: r.evidence as "OBSERVED" | "INFERRED" | "UNKNOWN",
+        sourceReference: r.sourceReference,
+      }));
+      const submissionPlatformName = /\bwhop\b/i.test(text) ? "whop" : null;
+      const provider = submissionPlatformName ? submissionProviders[submissionPlatformName] : undefined;
+      const requirements = submissionCompiler.compile({
+        campaignId,
+        campaignText: text,
+        rules,
+        platforms,
+        deadline: campaign.deadline,
+        rewardModel: campaign.rewardModel,
+        submissionApiAvailable: !!provider && provider.info().status === "READY",
+        submissionCredentialsConfigured: !!provider && provider.info().status === "READY",
+      });
+
+      // Early exit: no submission step at all.
+      if (requirements.submissionRequired.value !== true) {
+        return { ok: true, skipped: true, reason: "campaign requires no submission step (posting completes the obligation)" };
+      }
+
+      // 2. Deadline assessment (§17).
+      const deadlineAssessment = deadlineEngine.assess(campaign.deadline, { includeReviewBuffer: true });
+
+      // 3. Collect proof from REAL records (§6).
+      const publishedPosts = repos.platformPosts.listByCampaign(campaignId).filter((p) => p.status === "PUBLISHED");
+      const assets = repos.content.listAssets(500).filter((a) => a.campaignId === campaignId);
+      const strategy = repos.content.getLatestStrategy(campaignId);
+      const proofData = {
+        platformPosts: publishedPosts.map((p) => ({
+          id: p.id,
+          platformPostId: p.platformPostId,
+          platform: p.platform,
+          campaignId: p.campaignId,
+          contentId: p.contentId,
+          url: p.url,
+          status: p.status,
+          verificationStatus: p.verificationStatus,
+          publishedAt: p.publishedAt,
+        })),
+        strategies: strategy ? [{ campaignId, caption: strategy.caption, hashtags: strategy.hashtags }] : [],
+        analyticsSnapshots: repos.analytics.listByCampaign(campaignId, 50).map((s) => ({
+          platformPostId: s.platformPostId,
+          platform: s.platform,
+          metrics: s.metrics,
+        })),
+        assets: assets.map((a) => ({ id: a.id, campaignId: a.campaignId, checksum: a.checksum })),
+      };
+      const proofCollection = proofEngine.collect({
+        campaignId,
+        submissionId: null,
+        correlationId,
+        requirements,
+        data: proofData,
+      });
+      repos.submissionProofs.upsertMany(proofCollection.proofs.map((p) => ({
+        proofId: p.proofId,
+        campaignId: p.campaignId,
+        submissionId: p.submissionId,
+        contentId: p.contentId,
+        proofType: p.proofType,
+        source: p.source,
+        sourceReference: p.sourceReference,
+        value: p.value,
+        checksum: p.checksum,
+        capturedAt: p.capturedAt,
+        verificationStatus: p.verificationStatus,
+        verificationDetail: p.verificationDetail,
+        confidence: p.confidence,
+        correlationId,
+      })));
+
+      // 4. Build the submission package (§9) — deterministic + reproducible.
+      const pkg = buildSubmissionPackage({
+        campaignId,
+        submissionId: "pending",
+        correlationId,
+        requirements,
+        contentIds: assets.map((a) => a.id),
+        platformPosts: publishedPosts.map((p) => ({
+          platform: p.platform,
+          platformPostId: p.platformPostId,
+          url: p.url,
+          publishedAt: p.publishedAt,
+          verificationStatus: p.verificationStatus,
+        })),
+        proofs: proofCollection.proofs,
+        complianceStatus: "UNKNOWN",
+        proofStatus: proofCollection.status,
+      });
+
+      // 5. Pre-submission validation (§10).
+      const complianceRows = repos.content.listCompliance(200).filter((c) => c.campaignId === campaignId);
+      const validation = validateBeforeSubmission({
+        pkg: { ...pkg, submissionId: "pending" },
+        proofCollection: { status: proofCollection.status, missing: proofCollection.missing },
+        deadlineAssessment,
+        campaignStatus: campaign.status,
+        complianceChecks: complianceRows.map((c: { status: string }) => ({ status: c.status })),
+      });
+
+      // 6. Idempotency (§11): the exact package is never submitted twice.
+      const prior = repos.submissions.getBySubmissionHash(pkg.submissionHash);
+      const idemDecision = idempotencyDecision(prior ? { idempotencyKey: prior.idempotencyKey, submissionHash: prior.submissionHash, status: prior.state, externalRef: prior.externalRef, submittedAt: prior.submittedAt } : null);
+      if (idemDecision.action === "RETURN_PRIOR") {
+        return { ok: true, status: "DUPLICATE_PREVENTED", reason: idemDecision.reason, submissionId: prior?.id };
+      }
+
+      // Persist / update the submission record.
+      let submissionRow = prior ?? repos.submissions.listByCampaign(campaignId)[0] ?? null;
+      if (!submissionRow) {
+        submissionRow = repos.submissions.insert({
+          campaignId,
+          state: "DRAFT",
+          submissionMode: requirements.submissionMode,
+          submissionPlatform: requirements.submissionPlatform.value,
+          submissionHash: pkg.submissionHash,
+          idempotencyKey: pkg.idempotencyKey,
+          contentIds: assets.map((a) => a.id),
+          packageData: pkg as unknown as Record<string, unknown>,
+          requirements: requirements as unknown as Record<string, unknown>,
+          deadlineAssessment: deadlineAssessment as unknown as Record<string, unknown>,
+          validation: validation as unknown as Record<string, unknown>,
+          confidence: requirements.confidence,
+          correlationId,
+        });
+      }
+
+      // Associate the collected proofs with this submission.
+      repos.submissionProofs.upsertMany(proofCollection.proofs.map((p) => ({
+        proofId: p.proofId,
+        campaignId: p.campaignId,
+        submissionId: submissionRow!.id,
+        contentId: p.contentId,
+        proofType: p.proofType,
+        source: p.source,
+        sourceReference: p.sourceReference,
+        value: p.value,
+        checksum: p.checksum,
+        capturedAt: p.capturedAt,
+        verificationStatus: p.verificationStatus,
+        verificationDetail: p.verificationDetail,
+        confidence: p.confidence,
+        correlationId,
+      })));
+
+      repos.events.emitEvent({
+        eventType: "SUBMISSION_PACKAGE_BUILT",
+        actor: "agent:submission_pipeline",
+        correlationId,
+        campaignId,
+        payload: {
+          mode: requirements.submissionMode,
+          proofStatus: proofCollection.status,
+          validationVerdict: validation.verdict,
+          proofCount: proofCollection.proofs.length,
+          missingProofs: proofCollection.missing.filter((m) => m.required).map((m) => m.proofType),
+        },
+      });
+
+      // 7. Validation gate: never submit incomplete proof (§10).
+      if (validation.verdict === "HUMAN_ACTION_REQUIRED") {
+        const blocking = validation.blockingIssues[0] ?? "human action required";
+        repos.submissions.transition(submissionRow.id, "HUMAN_ACTION_REQUIRED", blocking, "agent:submission_pipeline", correlationId);
+        repos.humanCheckpoints.pause({
+          campaignId,
+          taskId: null,
+          correlationId,
+          checkpoint: "SUBMISSION_PROOF_COLLECTION",
+          reason: blocking.includes("screenshot") ? "MISSING_CREDENTIAL" : "CAMPAIGN_AMBIGUITY",
+          question: `Campaign submission requires manual action: ${blocking}`,
+          requiredInput: "screenshot proof / manual submission confirmation",
+          workflowState: { submissionId: submissionRow.id, packageHash: pkg.submissionHash },
+        });
+        repos.notifications.notify({
+          kind: "HUMAN_ACTION_REQUIRED",
+          campaignId,
+          submissionId: submissionRow.id,
+          title: "Submission needs your action",
+          body: blocking,
+          severity: "critical",
+          correlationId,
+        });
+        return { ok: true, status: "HUMAN_ACTION_REQUIRED", reason: blocking, submissionId: submissionRow.id };
+      }
+      if (validation.verdict === "FAIL") {
+        repos.submissions.transition(submissionRow.id, "DRAFT", `validation failed: ${validation.blockingIssues.join("; ")}`, "agent:submission_pipeline", correlationId);
+        return { ok: true, status: "VALIDATION_FAILED", blockingIssues: validation.blockingIssues, submissionId: submissionRow.id };
+      }
+
+      // 8. READY → submit per the mode (§4).
+      repos.submissions.transition(submissionRow.id, "VALIDATING", "pre-submission validation PASS", "agent:submission_pipeline", correlationId);
+      repos.submissions.transition(submissionRow.id, "READY", "package validated and ready", "agent:submission_pipeline", correlationId);
+
+      const mode = requirements.submissionMode;
+      if (mode === "HUMAN_ACTION_REQUIRED") {
+        // Critical unknowns (e.g. submission platform undeterminable) block
+        // even a draft — the operator must confirm where/how to submit.
+        repos.submissions.transition(submissionRow.id, "HUMAN_ACTION_REQUIRED", requirements.submissionModeReason, "agent:submission_pipeline", correlationId);
+        repos.humanCheckpoints.pause({
+          campaignId,
+          taskId: null,
+          correlationId,
+          checkpoint: "SUBMISSION_PLATFORM_DETERMINATION",
+          reason: "CAMPAIGN_AMBIGUITY",
+          question: `Submission for "${campaign.name}" is blocked: ${requirements.submissionModeReason}`,
+          requiredInput: "submission platform / method confirmation",
+          workflowState: { submissionId: submissionRow.id, packageHash: pkg.submissionHash },
+        });
+        repos.notifications.notify({
+          kind: "HUMAN_ACTION_REQUIRED",
+          campaignId,
+          submissionId: submissionRow.id,
+          title: "Submission needs platform confirmation",
+          body: requirements.submissionModeReason,
+          severity: "critical",
+          correlationId,
+        });
+        return { ok: true, status: "HUMAN_ACTION_REQUIRED", reason: requirements.submissionModeReason, submissionId: submissionRow.id };
+      }
+      if (mode === "MANUAL_ASSISTED" || mode === "DRAFT_ONLY" || !provider) {
+        // No official submission API: the package is prepared for the
+        // operator. NEVER a browser workaround.
+        repos.submissions.transition(
+          submissionRow.id,
+          "HUMAN_ACTION_REQUIRED",
+          mode === "DRAFT_ONLY"
+            ? "No submission step required — package archived as draft."
+            : `No official submission API for platform ${requirements.submissionPlatform.value ?? "unknown"} — complete package prepared for MANUAL submission by the operator.`,
+          "agent:submission_pipeline",
+          correlationId,
+        );
+        repos.humanCheckpoints.pause({
+          campaignId,
+          taskId: null,
+          correlationId,
+          checkpoint: "MANUAL_SUBMISSION",
+          reason: "UNSUPPORTED_TOOL",
+          question: `Submission package ready (hash ${pkg.submissionHash.slice(0, 12)}). Submit it through the campaign's official channel and record the external reference to resume tracking.`,
+          requiredInput: "external submission reference / confirmation",
+          workflowState: { submissionId: submissionRow.id, packageHash: pkg.submissionHash, mode },
+        });
+        repos.notifications.notify({
+          kind: "HUMAN_ACTION_REQUIRED",
+          campaignId,
+          submissionId: submissionRow.id,
+          title: "Submission package ready for manual submission",
+          body: `A complete, validated submission package is prepared for campaign "${campaign.name}". Submit it via the official channel.`,
+          severity: "warning",
+          correlationId,
+        });
+        return {
+          ok: true,
+          status: "MANUAL_ASSISTED",
+          submissionId: submissionRow.id,
+          packageHash: pkg.submissionHash,
+          proofCount: proofCollection.proofs.length,
+        };
+      }
+
+      // AUTOMATIC mode: submit through the official provider API.
+      if (idemDecision.action === "CHECK_EXTERNAL_FIRST") {
+        // A prior attempt may have timed out — check external status first.
+        const check = await provider.checkStatus(prior?.externalRef ?? "");
+        if (check.externalStatus !== "UNKNOWN") {
+          const internalState = externalToSubmissionState(check.externalStatus);
+          const targetState = internalState === "EXPIRED" ? "SUBMITTED" : internalState;
+          repos.submissions.transition(submissionRow.id, targetState, `external status recovered: ${check.externalStatus}`, "agent:submission_pipeline", correlationId, {
+            externalRef: check.externalRef,
+            externalStatus: check.externalStatus,
+            externalStatusRaw: check.rawStatus ?? null,
+          });
+          return { ok: true, status: "EXTERNAL_STATUS_RECOVERED", externalStatus: check.externalStatus, submissionId: submissionRow.id };
+        }
+      }
+
+      repos.submissions.transition(submissionRow.id, "SUBMITTING", `attempt ${(submissionRow.attempt ?? 0) + 1} via official API`, "agent:submission_pipeline", correlationId, {
+        attempt: (submissionRow.attempt ?? 0) + 1,
+      });
+      try {
+        const result = await provider.submit(pkg);
+        repos.submissions.transition(submissionRow.id, "SUBMITTED", `submitted via ${provider.platform} API (externalRef=${result.externalRef})`, "agent:submission_pipeline", correlationId, {
+          externalRef: result.externalRef,
+          externalStatus: result.externalStatus,
+          externalStatusRaw: result.externalStatus,
+        });
+        repos.events.emitEvent({
+          eventType: "SUBMISSION_SUCCEEDED",
+          actor: "agent:submission_pipeline",
+          correlationId,
+          campaignId,
+          payload: { externalRef: result.externalRef, externalStatus: result.externalStatus, provider: provider.platform },
+        });
+        repos.events.audit({
+          action: "submission.submit",
+          actor: "agent:submission_pipeline",
+          targetType: "campaign_submission",
+          targetId: submissionRow.id,
+          correlationId,
+          details: { externalRef: result.externalRef, provider: provider.platform, hash: pkg.submissionHash },
+        });
+        repos.notifications.notify({
+          kind: "SUBMISSION_SUCCEEDED",
+          campaignId,
+          submissionId: submissionRow.id,
+          title: "Campaign submission sent",
+          body: `Submission for "${campaign.name}" was sent via ${provider.platform} (ref ${result.externalRef}). External status: ${result.externalStatus}.`,
+          correlationId,
+        });
+        // Chain reward tracking + status check.
+        await repos.tasks.enqueue({
+          jobType: "submission_status_check",
+          correlationId,
+          campaignId,
+          idempotencyKey: `submission_status_check:${submissionRow.id}:1`,
+          payload: { campaignId, submissionId: submissionRow.id },
+        });
+        await repos.tasks.enqueue({
+          jobType: "reward_tracking",
+          correlationId,
+          campaignId,
+          idempotencyKey: `reward_tracking:${campaignId}:1`,
+          payload: { campaignId, submissionId: submissionRow.id },
+        });
+        return { ok: true, status: "SUBMITTED", externalRef: result.externalRef, submissionId: submissionRow.id };
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        repos.submissions.transition(submissionRow.id, "RETRY_WAIT", `submission failed: ${message}`, "agent:submission_pipeline", correlationId);
+        repos.events.emitEvent({
+          eventType: "SUBMISSION_FAILED",
+          actor: "agent:submission_pipeline",
+          correlationId,
+          campaignId,
+          payload: { error: message, attempt: (submissionRow.attempt ?? 0) + 1 },
+        });
+        // Resubmission limit (§15): escalate after max attempts.
+        const decision = resubmissionDecision({
+          attemptCount: (submissionRow.attempt ?? 0) + 1,
+          maxAttempts: submissionRow.maxAttempts,
+          analysis: classifyRejection({ rawReason: message, source: "EXTERNAL_PROVIDER" }),
+        });
+        if (decision.decision === "HUMAN_ACTION_REQUIRED") {
+          repos.submissions.transition(submissionRow.id, "HUMAN_ACTION_REQUIRED", decision.reason, "agent:submission_pipeline", correlationId);
+        }
+        return { ok: false, status: "SUBMISSION_FAILED", error: message, decision: decision.decision, submissionId: submissionRow.id };
+      }
+    },
+
+    /**
+     * submission_status_check (Phase 6 §13): poll the external status where
+     * the provider supports it, normalize into internal states, run rejection
+     * analysis + remediation when rejected.
+     */
+    submission_status_check: async ({ repos, task, payload }): Promise<Record<string, unknown>> => {
+      const campaignId = String(payload.campaignId ?? "");
+      const submissionId = String(payload.submissionId ?? "");
+      const correlationId = task.correlationId;
+      if (!submissionId) return { ok: true, skipped: true, reason: "no submissionId" };
+      const submission = repos.submissions.getById(submissionId);
+      if (!submission) return { ok: true, skipped: true, reason: "submission not found" };
+      if (["ACCEPTED", "CANCELLED"].includes(submission.state)) {
+        return { ok: true, skipped: true, reason: `submission terminal: ${submission.state}` };
+      }
+
+      const campaign = repos.campaigns.getById(submission.campaignId);
+      if (!campaign) return { ok: true, skipped: true, reason: "campaign not found" };
+      const provider = submission.submissionPlatform ? submissionProviders[submission.submissionPlatform] : undefined;
+      if (!provider || !provider.supportsStatusLookup() || !submission.externalRef) {
+        return { ok: true, skipped: true, reason: `status lookup unavailable (provider=${submission.submissionPlatform ?? "none"}, externalRef=${submission.externalRef ? "present" : "absent"}) — VERIFICATION_UNAVAILABLE, never guessed` };
+      }
+
+      const check = await provider.checkStatus(submission.externalRef);
+      const externalStatus = check.externalStatus;
+
+      // Normalize external → internal (§13). CLOSED is handled by expiry.
+      if (externalStatus === "UNKNOWN") {
+        repos.submissions.transition(submissionId, "VERIFICATION_UNAVAILABLE", `external status unknown (raw=${check.rawStatus ?? "none"})`, "agent:submission_status_check", correlationId, {
+          externalStatus: "UNKNOWN",
+          externalStatusRaw: check.rawStatus ?? null,
+        });
+        return { ok: true, status: "VERIFICATION_UNAVAILABLE" };
+      }
+      if (externalStatus === "CLOSED") {
+        return { ok: true, status: "CLOSED", note: "External system closed — campaign expiry evaluation handles this." };
+      }
+
+      const internalState = externalToSubmissionState(externalStatus);
+      if (internalState === "REJECTED") {
+        // Rejection analysis (§14).
+        const analysis = classifyRejection({
+          rawReason: check.rawExternalReason ?? check.rawStatus,
+          source: "EXTERNAL_PROVIDER",
+        });
+        repos.rejectionAnalyses.insert({
+          submissionId,
+          campaignId: submission.campaignId,
+          reason: analysis.reason,
+          source: analysis.source,
+          rawExternalReason: analysis.rawExternalReason,
+          campaignRuleReference: analysis.campaignRuleReference,
+          affectedContent: analysis.affectedContent,
+          affectedProof: analysis.affectedProof,
+          severity: analysis.severity,
+          category: analysis.category,
+          retryable: analysis.retryable,
+          recommendedFix: analysis.recommendedFix,
+          remediation: analysis.remediation as unknown as Record<string, unknown> | null,
+          confidence: analysis.confidence,
+          correlationId,
+        });
+        repos.submissions.transition(submissionId, "REJECTED", `external rejection: ${analysis.reason}`, "agent:submission_status_check", correlationId, {
+          externalStatus,
+          externalStatusRaw: check.rawStatus ?? null,
+          rejectionAnalysis: analysis as unknown as Record<string, unknown>,
+          remediation: analysis.remediation as unknown as Record<string, unknown> | null,
+        });
+        repos.notifications.notify({
+          kind: "SUBMISSION_REJECTED",
+          campaignId,
+          submissionId,
+          title: "Campaign submission rejected",
+          body: `${analysis.category}: ${analysis.reason}. Recommended fix: ${analysis.recommendedFix ?? "none"}.`,
+          severity: "warning",
+          correlationId,
+        });
+        repos.events.emitEvent({
+          eventType: "SUBMISSION_REJECTED",
+          actor: "agent:submission_status_check",
+          correlationId,
+          campaignId,
+          payload: { category: analysis.category, retryable: analysis.retryable, reason: analysis.reason },
+        });
+
+        // Resubmission decision (§15, §16).
+        const decision = resubmissionDecision({ attemptCount: submission.attempt, maxAttempts: submission.maxAttempts, analysis });
+        if (decision.decision === "REMEDIATE_AND_RESUBMIT") {
+          repos.submissions.transition(submissionId, "RESUBMISSION_REQUIRED", decision.reason, "agent:submission_status_check", correlationId);
+          repos.notifications.notify({
+            kind: "RESUBMISSION_NEEDED",
+            campaignId,
+            submissionId,
+            title: "Resubmission scheduled",
+            body: decision.reason,
+            correlationId,
+          });
+          // Re-run the pipeline after remediation (bounded by attempt limits).
+          await repos.tasks.enqueue({
+            jobType: "submission_pipeline",
+            correlationId,
+            campaignId,
+            idempotencyKey: `submission_pipeline:${campaignId}:resubmit:${submission.attempt + 1}`,
+            payload: { campaignId },
+          });
+        } else {
+          repos.submissions.transition(submissionId, "HUMAN_ACTION_REQUIRED", decision.reason, "agent:submission_status_check", correlationId);
+          repos.humanCheckpoints.pause({
+            campaignId,
+            taskId: null,
+            correlationId,
+            checkpoint: "SUBMISSION_REJECTION_RECOVERY",
+            reason: "REPEATED_GENERATION_FAILURE",
+            question: `Submission for "${campaign.name}" cannot auto-recover: ${decision.reason}`,
+            requiredInput: "remediation guidance or manual resolution",
+            workflowState: { submissionId, attempts: submission.attempt, category: analysis.category },
+          });
+        }
+        return { ok: true, status: "REJECTED", category: analysis.category, decision: decision.decision };
+      }
+
+      // PENDING / APPROVED / PAID.
+      repos.submissions.transition(submissionId, internalState, `external status: ${externalStatus}`, "agent:submission_status_check", correlationId, {
+        externalStatus,
+        externalStatusRaw: check.rawStatus ?? null,
+      });
+      repos.events.emitEvent({
+        eventType: externalStatus === "APPROVED" || externalStatus === "PAID" ? "SUBMISSION_ACCEPTED" : "SUBMISSION_UNDER_REVIEW",
+        actor: "agent:submission_status_check",
+        correlationId,
+        campaignId,
+        payload: { externalStatus, rawStatus: check.rawStatus },
+      });
+      if (externalStatus === "APPROVED" || externalStatus === "PAID") {
+        // Move the campaign state machine forward.
+        if (campaign.status === "SUBMITTED" || campaign.status === "UNDER_REVIEW") {
+          repos.stateMachine.transition(campaignId, "EARNING", {
+            actor: "agent:submission_status_check",
+            reason: `Submission accepted externally (${externalStatus}).`,
+            correlationId,
+          });
+        }
+        await repos.tasks.enqueue({
+          jobType: "reward_tracking",
+          correlationId,
+          campaignId,
+          idempotencyKey: `reward_tracking:${campaignId}:after-accept`,
+          payload: { campaignId, submissionId },
+        });
+        await repos.tasks.enqueue({
+          jobType: "campaign_completion",
+          correlationId,
+          campaignId,
+          idempotencyKey: `campaign_completion:${campaignId}:after-accept`,
+          payload: { campaignId },
+        });
+      }
+      return { ok: true, status: internalState, externalStatus };
+    },
+
+    /**
+     * reward_tracking (Phase 6 §20–§23): map external reward signals into the
+     * conservative reward state machine, reconcile advertised/approved/paid,
+     * and compute actual value/hour vs the Phase 5 expectation.
+     */
+    reward_tracking: async ({ repos, task, payload }): Promise<Record<string, unknown>> => {
+      const campaignId = String(payload.campaignId ?? "");
+      const submissionId = payload.submissionId ? String(payload.submissionId) : null;
+      const correlationId = task.correlationId;
+      if (!campaignId) return { ok: true, skipped: true, reason: "no campaignId" };
+      const campaign = repos.campaigns.getById(campaignId);
+      if (!campaign) return { ok: true, skipped: true, reason: "campaign not found" };
+      const submission = submissionId ? repos.submissions.getById(submissionId) : (repos.submissions.listByCampaign(campaignId)[0] ?? null);
+
+      // External signal (where a provider exists and a submission was made).
+      let externalRewardStatus: string | null = null;
+      let externalReason: string | null = null;
+      if (submission?.submissionPlatform && submission.externalRef) {
+        const provider = submissionProviders[submission.submissionPlatform];
+        if (provider && provider.supportsStatusLookup()) {
+          const check = await provider.checkStatus(submission.externalRef);
+          externalRewardStatus = check.externalStatus;
+          externalReason = check.rawExternalReason;
+        }
+      }
+
+      // Advertised reward: from the Phase 5 monetization assessment (honest
+      // null when unknown — estimatedViews was unknown).
+      const monetization = repos.monetization.listByCampaign(campaignId)[0] ?? null;
+      const advertisedCents = monetization?.advertisedRewardCents ?? null;
+      const expectedCents = monetization?.expectedRewardCents ?? null;
+      const expectedPerHour = monetization?.expectedValuePerHourCents ?? null;
+      const expectedApprovalP = monetization ? (monetization.approvalProbability / 100) : null;
+
+      // Reuse persisted amounts when present (append-only reward events are
+      // the source of truth for amounts).
+      const existing = repos.rewards.getByCampaign(campaignId);
+      const approvedCents = existing?.approvedRewardCents ?? null;
+      const paidCents = existing?.paidRewardCents ?? null;
+
+      // Map the external signal (§21) — UNKNOWN when no signal. Persisted
+      // amounts feed the partial-payment logic so PAID is only claimed when
+      // the paid amount actually covers the target.
+      const mapped = externalRewardStatus
+        ? mapExternalRewardSignal({
+            externalStatus: externalRewardStatus,
+            approvedCents,
+            paidCents,
+            advertisedCents,
+          })
+        : { state: "UNKNOWN" as const, reason: "no external reward signal available" };
+
+      // Reconciliation (§22).
+      const reconciliation = reconcileReward({
+        advertisedCents,
+        approvedCents,
+        paidCents,
+        externalReason,
+      });
+
+      // §21/§42 — conservative state machine: a stale external reading may
+      // NEVER regress a reward that already reached a more advanced state
+      // (e.g. PAID → PENDING is illegal and is refused).
+      const currentState = (existing?.state ?? "UNKNOWN") as RewardState;
+      const mappedState = mapped.state as RewardState;
+      const appliedState = isLegalRewardTransition(currentState, mappedState) || currentState === "UNKNOWN"
+        ? mappedState
+        : currentState;
+
+      // Economics (§23): actual value/hour from REAL figures only.
+      const effortHours = monetization?.productionEffortHours ?? null;
+      const economics = computeRewardEconomics({
+        expectedValuePerHourCents: expectedPerHour,
+        expectedApprovalProbability: expectedApprovalP,
+        actualEffortHours: effortHours,
+        paidRewardCents: paidCents,
+        approvedRewardCents: approvedCents,
+        toolCostCents: monetization?.toolCostCents ?? 0,
+        approvalState: appliedState,
+      });
+
+      repos.rewards.upsert({
+        campaignId,
+        submissionId: submission?.id ?? null,
+        advertisedRewardCents: advertisedCents,
+        expectedRewardCents: expectedCents,
+        approvedRewardCents: approvedCents,
+        paidRewardCents: paidCents,
+        state: appliedState,
+        rewardSource: submission?.submissionPlatform ?? null,
+        reconciliation: reconciliation as unknown as Record<string, unknown>,
+        economics: economics as unknown as Record<string, unknown>,
+        confidence: monetization?.confidence ?? 0,
+        correlationId,
+      });
+      if (appliedState !== mappedState) {
+        repos.events.emitEvent({
+          eventType: "REWARD_STATE_REGRESSION_REFUSED",
+          actor: "agent:reward_tracking",
+          correlationId,
+          campaignId,
+          payload: {
+            note: `External signal ${mappedState} would regress the confirmed reward state ${currentState} — refused (conservative state machine).`,
+          },
+        });
+      }
+
+      // Reward events for meaningful transitions (append-only §42).
+      if (externalRewardStatus && appliedState !== existing?.state) {
+        repos.rewards.appendEvent({
+          campaignId,
+          submissionId: submission?.id ?? null,
+          eventType: appliedState,
+          amountCents: paidCents ?? approvedCents ?? advertisedCents,
+          rewardSource: submission?.submissionPlatform ?? null,
+          externalReference: submission?.externalRef ?? null,
+          correlationId,
+        });
+        if (appliedState === "APPROVED") {
+          repos.notifications.notify({ kind: "REWARD_APPROVED", campaignId, submissionId: submission?.id ?? null, title: "Reward approved", body: `Reward for "${campaign.name}" was approved${approvedCents != null ? ` (${approvedCents}c)` : ""}. Payment not yet confirmed.`, correlationId });
+        }
+        if (appliedState === "PAID" || appliedState === "PARTIALLY_PAID") {
+          repos.notifications.notify({ kind: "REWARD_PAID", campaignId, submissionId: submission?.id ?? null, title: appliedState === "PAID" ? "Reward paid" : "Reward partially paid", body: `Reward for "${campaign.name}": ${appliedState}${paidCents != null ? ` (${paidCents}c)` : ""}.`, correlationId });
+        }
+      }
+
+      repos.events.emitEvent({
+        eventType: "REWARD_TRACKED",
+        actor: "agent:reward_tracking",
+        correlationId,
+        campaignId,
+        payload: {
+          state: mapped.state,
+          reason: mapped.reason,
+          advertisedCents,
+          approvedCents,
+          paidCents,
+          actualValuePerHourCents: economics.actualValuePerHourCents,
+          expectedValuePerHourCents: expectedPerHour,
+        },
+      });
+
+      return {
+        ok: true,
+        rewardState: appliedState,
+        reason: appliedState === mappedState ? mapped.reason : `${mapped.reason} (regression to ${mappedState} refused; state stays ${currentState})`,
+        actualValuePerHourCents: economics.actualValuePerHourCents,
+        expectedValuePerHourCents: expectedPerHour,
+        performanceDelta: economics.performanceDelta,
+      };
+    },
+
+    /**
+     * campaign_completion (Phase 6 §24–§30): evaluate completion conditions,
+     * handle nuanced expiry, release capacity at terminal states, build the
+     * campaign postmortem, update source reliability, and trigger
+     * replacement analysis.
+     */
+    campaign_completion: async ({ repos, task, payload }): Promise<Record<string, unknown>> => {
+      const campaignId = String(payload.campaignId ?? "");
+      const correlationId = task.correlationId;
+      if (!campaignId) return { ok: true, skipped: true, reason: "no campaignId" };
+      const campaign = repos.campaigns.getById(campaignId);
+      if (!campaign) return { ok: true, skipped: true, reason: "campaign not found" };
+
+      const submissions = repos.submissions.listByCampaign(campaignId);
+      const publishedPosts = repos.platformPosts.listByCampaign(campaignId).filter((p) => p.status === "PUBLISHED");
+      const reward = repos.rewards.getByCampaign(campaignId);
+      const reqRow = repos.requirements.getByCampaignId(campaignId);
+      const requiredPostCount = reqRow
+        ? (() => {
+            try {
+              const parsed = JSON.parse(reqRow.requirements) as { requiredPostCount?: { value?: number | null } };
+              return parsed.requiredPostCount?.value ?? null;
+            } catch {
+              return null;
+            }
+          })()
+        : null;
+
+      const deadlinePassed = campaign.deadline ? new Date(campaign.deadline).getTime() < Date.now() : false;
+      const autonomyLevel = repos.settings.getNumber("agent.autonomy_level") ?? 2;
+
+      // §24 completion evaluation.
+      const evaluation = completionEngine.evaluate({
+        campaignId,
+        campaignStatus: campaign.status,
+        submissions: submissions.map((s) => ({ submissionId: s.id, state: s.state, required: true })),
+        publishedPostCount: publishedPosts.length,
+        requiredPostCount,
+        rewardState: reward?.state ?? null,
+        deadlinePassed,
+        performanceThresholdMet: null,
+        manualApprovalRequired: autonomyLevel >= 2,
+        manualApprovalGiven: null,
+      });
+      repos.completions.insert({
+        campaignId,
+        eligible: evaluation.eligible,
+        recommendation: evaluation.recommendation,
+        conditions: evaluation.conditions as unknown as Array<Record<string, unknown>>,
+        reasons: evaluation.reasons,
+        correlationId,
+      });
+
+      // §25 nuanced expiry — only when the deadline has actually passed.
+      if (deadlinePassed) {
+        const expiry = completionEngine.evaluateExpiry({
+          campaignId,
+          deadline: campaign.deadline,
+          now: new Date().toISOString(),
+          submissions: submissions.map((s) => ({ submissionId: s.id, state: s.state })),
+          rewardState: reward?.state ?? null,
+          resubmissionWindowDays: null,
+        });
+        if (expiry.action === "EXPIRE_NOW" || expiry.action === "EXPIRE_FINAL") {
+          if (!["COMPLETED", "EXPIRED", "REJECTED", "FAILED"].includes(campaign.status)) {
+            repos.stateMachine.transition(campaignId, "EXPIRED", {
+              actor: "agent:campaign_completion",
+              reason: expiry.detail,
+              correlationId,
+            });
+          }
+        }
+      }
+
+      // §24 COMPLETE transition when eligible.
+      if (evaluation.eligible && evaluation.recommendation === "COMPLETE" && !["COMPLETED", "EXPIRED", "REJECTED", "FAILED"].includes(campaign.status)) {
+        const allowedFrom = ["PUBLISHED", "SUBMITTED", "UNDER_REVIEW", "EARNING", "ACTIVE"];
+        if (allowedFrom.includes(campaign.status)) {
+          repos.stateMachine.transition(campaignId, "COMPLETED", {
+            actor: "agent:campaign_completion",
+            reason: evaluation.note,
+            correlationId,
+          });
+          repos.notifications.notify({
+            kind: "CAMPAIGN_COMPLETED",
+            campaignId,
+            title: "Campaign completed",
+            body: `"${campaign.name}" satisfied all completion conditions: ${evaluation.conditions.map((c) => `${c.condition}=${c.status}`).join(", ")}.`,
+            correlationId,
+          });
+        }
+      }
+
+      // §26 capacity release at genuine terminal states.
+      const release = completionEngine.capacityReleaseDecision({ campaignStatus: repos.campaigns.getById(campaignId)?.status ?? campaign.status });
+      if (release.release) {
+        // §28 campaign postmortem.
+        const monetization = repos.monetization.listByCampaign(campaignId)[0] ?? null;
+        const rejectionRows = repos.rejectionAnalyses.listByCampaign(campaignId);
+        const analytics = repos.analytics.listByCampaign(campaignId, 100);
+        const performance: Record<string, number> = {};
+        for (const snap of analytics) {
+          try {
+            const metrics = JSON.parse(snap.metrics) as Array<{ metric: string; value: number }>;
+            for (const m of metrics) performance[`${snap.platform}.${m.metric}`] = m.value;
+          } catch {
+            // skip malformed
+          }
+        }
+        const actualApproval = submissions.some((s) => s.state === "ACCEPTED")
+          ? "APPROVED"
+          : submissions.some((s) => s.state === "REJECTED")
+            ? "REJECTED"
+            : reward
+              ? (reward.state === "APPROVED" || reward.state === "PAID" || reward.state === "PARTIALLY_PAID" ? "APPROVED" : reward.state === "REJECTED" ? "REJECTED" : "PENDING")
+              : "UNKNOWN";
+        const actualReward = reward?.paidRewardCents ?? reward?.approvedRewardCents ?? null;
+        const postmortem = buildCampaignPostmortem({
+          campaignId,
+          planned: {
+            effortHours: monetization?.productionEffortHours ?? null,
+            rewardCents: monetization?.advertisedRewardCents ?? null,
+            approvalProbability: monetization ? monetization.approvalProbability / 100 : null,
+          },
+          actual: {
+            effortHours: monetization?.productionEffortHours ?? null,
+            rewardCents: actualReward,
+            approval: actualApproval as "APPROVED" | "REJECTED" | "PENDING" | "UNKNOWN",
+            submissionAttempts: submissions.reduce((max, s) => Math.max(max, s.attempt), 0),
+            rejectionReasons: rejectionRows.map((r) => String((r as { reason: string }).reason)),
+            toolCostCents: monetization?.toolCostCents ?? 0,
+            timeCostHours: null,
+          },
+          contentPerformance: Object.keys(performance).length > 0 ? performance : null,
+        });
+        const planRow = repos.executionPlans.getByCampaignId(campaignId);
+        const learning = extractCampaignLearning(postmortem, {
+          campaignType: planRow?.contentMode ?? null,
+          contentMode: planRow?.contentMode ?? null,
+          toolsUsed: [],
+          platform: (JSON.parse(campaign.platforms) as string[])[0] ?? null,
+          source: campaign.source,
+        });
+        repos.campaignPostmortems.upsert({
+          campaignId,
+          plannedEffortHours: postmortem.plannedEffortHours,
+          plannedRewardCents: postmortem.plannedRewardCents,
+          plannedApprovalProbability: postmortem.plannedApprovalProbability != null ? Math.round(postmortem.plannedApprovalProbability * 100) : null,
+          actualEffortHours: postmortem.actualEffortHours,
+          actualRewardCents: postmortem.actualRewardCents,
+          actualApproval: postmortem.actualApproval,
+          contentPerformance: postmortem.contentPerformance,
+          submissionAttempts: postmortem.submissionAttempts,
+          rejectionReasons: postmortem.rejectionReasons,
+          toolCostCents: postmortem.toolCostCents,
+          timeCostHours: postmortem.timeCostHours,
+          lessons: postmortem.lessons,
+          learningEntries: learning as unknown as Array<Record<string, unknown>>,
+          confidence: postmortem.confidence,
+          notes: postmortem.notes,
+          correlationId,
+        });
+
+        // §30 source reliability (aggregate across campaigns of this source).
+        const sourceCampaigns = repos.campaigns.list().filter((c) => c.source === campaign.source);
+        const reliabilityInput = sourceCampaigns.map((c) => {
+          const cReward = repos.rewards.getByCampaign(c.id);
+          const cPostmortem = repos.campaignPostmortems.getByCampaign(c.id);
+          const cSubmissions = repos.submissions.listByCampaign(c.id);
+          const approval = cSubmissions.some((s) => s.state === "ACCEPTED")
+            ? "APPROVED" as const
+            : cSubmissions.some((s) => s.state === "REJECTED")
+              ? "REJECTED" as const
+              : cReward
+                ? (cReward.state === "APPROVED" || cReward.state === "PAID" || cReward.state === "PARTIALLY_PAID" ? "APPROVED" as const : cReward.state === "REJECTED" ? "REJECTED" as const : "PENDING" as const)
+                : "UNKNOWN" as const;
+          return {
+            approval,
+            actualRewardCents: cReward?.paidRewardCents ?? cReward?.approvedRewardCents ?? null,
+            advertisedRewardCents: cReward?.advertisedRewardCents ?? null,
+            actualValuePerHourCents: cReward?.economics ? (JSON.parse(cReward.economics) as { actualValuePerHourCents?: number | null }).actualValuePerHourCents ?? null : null,
+            reviewTimeHours: null,
+            completed: ["COMPLETED", "EXPIRED", "REJECTED", "FAILED"].includes(c.status),
+          };
+        });
+        const reliability = computeSourceReliability({ source: campaign.source, campaigns: reliabilityInput });
+        repos.sourceReliability.upsert({
+          source: reliability.source,
+          campaignCount: reliability.campaignCount,
+          approvalRate: reliability.approvalRate,
+          rejectionRate: reliability.rejectionRate,
+          rewardVarianceCents2: reliability.rewardVarianceCents2,
+          averageValuePerHourCents: reliability.averageValuePerHourCents,
+          averageReviewTimeHours: reliability.averageReviewTimeHours,
+          completionRate: reliability.completionRate,
+          reliabilityScore: reliability.reliabilityScore,
+          notes: reliability.notes,
+          correlationId,
+        });
+
+        // §27 replacement analysis after terminal completion.
+        const candidates = repos.campaigns.listByStatus("CANDIDATE");
+        const maxActive = repos.settings.getNumber("capacity.max_active_campaigns") ?? 5;
+        const activeCount = repos.campaigns.list().filter((c) => ["ACTIVE", "CONTENT_PLANNING", "CONTENT_CREATING", "COMPLIANCE_REVIEW", "READY_TO_PUBLISH", "PUBLISHED", "SUBMITTED", "UNDER_REVIEW", "EARNING"].includes(c.status)).length;
+        const scores = repos.intelligence.latestScoreByCampaign();
+        const rewardByCampaign = new Map(repos.rewards.listRecent(200).map((r) => [r.campaignId, r]));
+        const replacement = selectReplacementCampaign({
+          candidates: candidates.map((c) => {
+            const cReward = rewardByCampaign.get(c.id);
+            const econ = cReward?.economics ? (JSON.parse(cReward.economics) as { actualValuePerHourCents?: number | null }) : null;
+            const score = scores.get(c.id);
+            return {
+              campaignId: c.id,
+              name: c.name,
+              trustScore: score?.trustScore ?? null,
+              economicScore: score?.economicScore ?? null,
+              actualValuePerHourCents: econ?.actualValuePerHourCents ?? null,
+              sourceReliability: reliability.reliabilityScore,
+              totalScore: score?.totalScore ?? null,
+            };
+          }),
+          capacityAvailable: activeCount < maxActive,
+        });
+        repos.completions.insert({
+          campaignId,
+          eligible: evaluation.eligible,
+          recommendation: "REPLACEMENT_EVALUATED",
+          conditions: evaluation.conditions as unknown as Array<Record<string, unknown>>,
+          reasons: [`capacity released: ${release.reason}`],
+          capacityReleased: true,
+          replacementCampaignId: replacement.selected?.campaignId ?? null,
+          replacementDetail: replacement as unknown as Record<string, unknown>,
+          correlationId,
+        });
+        if (replacement.selected) {
+          repos.notifications.notify({
+            kind: "REPLACEMENT_READY",
+            campaignId: replacement.selected.campaignId,
+            title: "Replacement campaign recommended",
+            body: replacement.reason,
+            correlationId,
+          });
+        }
+        repos.events.emitEvent({
+          eventType: "CAPACITY_RELEASED",
+          actor: "agent:campaign_completion",
+          correlationId,
+          campaignId,
+          payload: { reason: release.reason, replacement: replacement.selected?.name ?? null, postmortemLessons: postmortem.lessons.length },
+        });
+      }
+
+      return {
+        ok: true,
+        eligible: evaluation.eligible,
+        recommendation: evaluation.recommendation,
+        capacityReleased: release.release,
+        conditions: evaluation.conditions.map((c) => `${c.condition}=${c.status}`),
+      };
+    },
+
+    /**
+     * submission_scan (Phase 6 §13, §24): periodic dispatch over all
+     * in-flight submissions and near-terminal campaigns. Chains a status
+     * check per awaiting submission and a completion evaluation per
+     * campaign with submissions.
+     */
+    submission_scan: async ({ repos, task }): Promise<Record<string, unknown>> => {
+      const correlationId = task.correlationId;
+      const awaiting = repos.submissions.listAwaitingExternal();
+      let chained = 0;
+      for (const submission of awaiting) {
+        await repos.tasks.enqueue({
+          jobType: "submission_status_check",
+          correlationId,
+          campaignId: submission.campaignId,
+          idempotencyKey: `submission_status_check:${submission.id}:${Math.floor(Date.now() / 300_000)}`,
+          payload: { campaignId: submission.campaignId, submissionId: submission.id },
+        });
+        chained++;
+      }
+      // Completion evaluation for campaigns that have submissions and are
+      // past publishing (PUBLISHED/SUBMITTED/UNDER_REVIEW/EARNING).
+      const campaignsWithSubmissions = new Set(repos.submissions.listRecent(200).map((s) => s.campaignId));
+      let completions = 0;
+      for (const campaignId of campaignsWithSubmissions) {
+        const campaign = repos.campaigns.getById(campaignId);
+        if (!campaign) continue;
+        if (!["PUBLISHED", "SUBMITTED", "UNDER_REVIEW", "EARNING"].includes(campaign.status)) continue;
+        await repos.tasks.enqueue({
+          jobType: "campaign_completion",
+          correlationId,
+          campaignId,
+          idempotencyKey: `campaign_completion:${campaignId}:${Math.floor(Date.now() / 300_000)}`,
+          payload: { campaignId },
+        });
+        completions++;
+      }
+      return { ok: true, awaitingStatus: awaiting.length, chainedStatusChecks: chained, completionEvaluations: completions };
     },
   };
 }

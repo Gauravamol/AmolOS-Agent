@@ -18,6 +18,14 @@ export const ERROR_CODES = [
   "HUMAN_ACTION_REQUIRED",
   "CONFLICT_ERROR",
   "UNKNOWN_ERROR",
+  // Phase 6 (§44): submission/proof/reward error taxonomy.
+  "SUBMISSION_VALIDATION_ERROR",
+  "PROOF_ERROR",
+  "EXTERNAL_SUBMISSION_ERROR",
+  "REJECTION_ERROR",
+  "REWARD_ERROR",
+  "DEADLINE_ERROR",
+  "ACCOUNT_ERROR",
 ] as const;
 
 export type ErrorCode = (typeof ERROR_CODES)[number];
@@ -29,6 +37,7 @@ const RETRYABLE_CODES: ReadonlySet<ErrorCode> = new Set([
   "NETWORK_ERROR",
   "EXTERNAL_SERVICE_ERROR",
   "DATABASE_ERROR",
+  "EXTERNAL_SUBMISSION_ERROR",
 ]);
 
 const DEFAULT_SEVERITY: Record<ErrorCode, ErrorSeverity> = {
@@ -45,6 +54,13 @@ const DEFAULT_SEVERITY: Record<ErrorCode, ErrorSeverity> = {
   HUMAN_ACTION_REQUIRED: "high",
   CONFLICT_ERROR: "medium",
   UNKNOWN_ERROR: "high",
+  SUBMISSION_VALIDATION_ERROR: "medium",
+  PROOF_ERROR: "high",
+  EXTERNAL_SUBMISSION_ERROR: "medium",
+  REJECTION_ERROR: "medium",
+  REWARD_ERROR: "high",
+  DEADLINE_ERROR: "high",
+  ACCOUNT_ERROR: "high",
 };
 
 export interface StructuredErrorFields {

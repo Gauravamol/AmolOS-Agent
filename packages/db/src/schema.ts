@@ -742,4 +742,255 @@ export const emailClassifications = sqliteTable(
     createdAt: text("created_at").notNull(),
   },
   (t) => [uniqueIndex("email_message_unique").on(t.messageId), index("email_campaign_idx").on(t.campaignId)],
+);// ---------------------------------------------------------------------------
+// Phase 6: submissions, proofs, packages, rejection analyses, rewards,
+// completions, campaign postmortems, source reliability, notifications.
+// Historical truth is append-only (§42): statuses are never overwritten
+// without a history record.
+// ---------------------------------------------------------------------------
+
+export const campaignSubmissions = sqliteTable(
+  "campaign_submissions",
+  {
+    id: text("id").primaryKey(),
+    campaignId: text("campaign_id")
+      .notNull()
+      .references(() => campaigns.id),
+    /** Current submission state (canonical §12 states). */
+    state: text("state").notNull().default("DRAFT"),
+    submissionMode: text("submission_mode").notNull().default("MANUAL_ASSISTED"),
+    submissionPlatform: text("submission_platform"),
+    externalRef: text("external_ref"),
+    externalStatus: text("external_status"),
+    externalStatusRaw: text("external_status_raw"),
+    submissionHash: text("submission_hash").notNull(),
+    idempotencyKey: text("idempotency_key").notNull(),
+    contentIds: text("content_ids").notNull().default("[]"), // JSON
+    packageData: text("package_data").notNull().default("{}"), // JSON SubmissionPackage
+    requirements: text("requirements").notNull().default("{}"), // JSON CompiledSubmissionRequirements
+    deadlineAssessment: text("deadline_assessment").notNull().default("{}"), // JSON
+    validation: text("validation").notNull().default("{}"), // JSON PreSubmissionValidation
+    attempt: integer("attempt").notNull().default(0),
+    maxAttempts: integer("max_attempts").notNull().default(3),
+    rejectionAnalysis: text("rejection_analysis"), // JSON (latest)
+    remediation: text("remediation"), // JSON (latest remediation plan)
+    confidence: integer("confidence").notNull().default(0),
+    correlationId: text("correlation_id").notNull(),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+    submittedAt: text("submitted_at"),
+    resolvedAt: text("resolved_at"),
+  },
+  (t) => [
+    uniqueIndex("campaign_submission_idempotency_unique").on(t.idempotencyKey),
+    index("campaign_submission_campaign_idx").on(t.campaignId),
+  ],
+);
+
+export const submissionHistory = sqliteTable(
+  "submission_history",
+  {
+    id: text("id").primaryKey(),
+    submissionId: text("submission_id")
+      .notNull()
+      .references(() => campaignSubmissions.id),
+    fromState: text("from_state"),
+    toState: text("to_state").notNull(),
+    reason: text("reason").notNull(),
+    actor: text("actor").notNull(),
+    correlationId: text("correlation_id").notNull(),
+    createdAt: text("created_at").notNull(),
+  },
+  (t) => [index("submission_history_submission_idx").on(t.submissionId, t.createdAt)],
+);
+
+export const submissionProofs = sqliteTable(
+  "submission_proofs",
+  {
+    id: text("id").primaryKey(),
+    proofId: text("proof_id").notNull(),
+    campaignId: text("campaign_id")
+      .notNull()
+      .references(() => campaigns.id),
+    submissionId: text("submission_id"),
+    contentId: text("content_id"),
+    proofType: text("proof_type").notNull(),
+    source: text("source").notNull(), // DIRECT_API | PLATFORM_RECORD | USER_PROVIDED | GENERATED_FROM_VERIFIED_DATA | MANUAL
+    sourceReference: text("source_reference").notNull(),
+    value: text("value").notNull(),
+    checksum: text("checksum"),
+    capturedAt: text("captured_at").notNull(),
+    verificationStatus: text("verification_status").notNull(),
+    verificationDetail: text("verification_detail").notNull().default(""),
+    confidence: integer("confidence").notNull().default(0),
+    correlationId: text("correlation_id").notNull(),
+    createdAt: text("created_at").notNull(),
+  },
+  (t) => [
+    uniqueIndex("submission_proof_unique").on(t.proofId),
+    index("submission_proof_campaign_idx").on(t.campaignId),
+    index("submission_proof_submission_idx").on(t.submissionId),
+  ],
+);
+
+export const rejectionAnalyses = sqliteTable(
+  "rejection_analyses",
+  {
+    id: text("id").primaryKey(),
+    submissionId: text("submission_id")
+      .notNull()
+      .references(() => campaignSubmissions.id),
+    campaignId: text("campaign_id")
+      .notNull()
+      .references(() => campaigns.id),
+    reason: text("reason").notNull(),
+    source: text("source").notNull(),
+    rawExternalReason: text("raw_external_reason"),
+    campaignRuleReference: text("campaign_rule_reference"),
+    affectedContent: text("affected_content").notNull().default("[]"), // JSON
+    affectedProof: text("affected_proof").notNull().default("[]"), // JSON
+    severity: text("severity").notNull(),
+    category: text("category").notNull(),
+    retryable: integer("retryable").notNull().default(0),
+    recommendedFix: text("recommended_fix"),
+    remediation: text("remediation"), // JSON RemediationPlan
+    confidence: integer("confidence").notNull().default(0),
+    correlationId: text("correlation_id").notNull(),
+    createdAt: text("created_at").notNull(),
+  },
+  (t) => [index("rejection_submission_idx").on(t.submissionId)],
+);
+
+export const campaignRewards = sqliteTable(
+  "campaign_rewards",
+  {
+    id: text("id").primaryKey(),
+    campaignId: text("campaign_id")
+      .notNull()
+      .references(() => campaigns.id),
+    submissionId: text("submission_id"),
+    advertisedRewardCents: integer("advertised_reward_cents"),
+    expectedRewardCents: integer("expected_reward_cents"),
+    pendingRewardCents: integer("pending_reward_cents"),
+    approvedRewardCents: integer("approved_reward_cents"),
+    paidRewardCents: integer("paid_reward_cents"),
+    currency: text("currency").notNull().default("USD"),
+    rewardSource: text("reward_source"),
+    rewardTimestamp: text("reward_timestamp"),
+    state: text("state").notNull().default("UNKNOWN"), // §21 states
+    reconciliation: text("reconciliation"), // JSON RewardReconciliation
+    economics: text("economics"), // JSON RewardEconomics
+    confidence: integer("confidence").notNull().default(0),
+    correlationId: text("correlation_id").notNull(),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (t) => [index("campaign_reward_campaign_idx").on(t.campaignId)],
+);
+
+export const rewardEvents = sqliteTable(
+  "reward_events",
+  {
+    id: text("id").primaryKey(),
+    campaignId: text("campaign_id")
+      .notNull()
+      .references(() => campaigns.id),
+    submissionId: text("submission_id"),
+    eventType: text("event_type").notNull(), // ESTIMATED | SUBMITTED | APPROVED | PARTIAL_PAYMENT | PAID | REJECTED | CANCELLED
+    amountCents: integer("amount_cents"),
+    currency: text("currency").notNull().default("USD"),
+    rewardSource: text("reward_source"),
+    externalReference: text("external_reference"),
+    occurredAt: text("occurred_at").notNull(),
+    correlationId: text("correlation_id").notNull(),
+    createdAt: text("created_at").notNull(),
+  },
+  (t) => [index("reward_event_campaign_idx").on(t.campaignId, t.createdAt)],
+);
+
+export const campaignCompletions = sqliteTable(
+  "campaign_completions",
+  {
+    id: text("id").primaryKey(),
+    campaignId: text("campaign_id")
+      .notNull()
+      .references(() => campaigns.id),
+    eligible: integer("eligible").notNull().default(0),
+    recommendation: text("recommendation").notNull(), // COMPLETE | WAIT | EXPIRE | HUMAN_ACTION_REQUIRED
+    conditions: text("conditions").notNull().default("[]"), // JSON
+    reasons: text("reasons").notNull().default("[]"), // JSON
+    capacityReleased: integer("capacity_released").notNull().default(0),
+    replacementCampaignId: text("replacement_campaign_id"),
+    replacementDetail: text("replacement_detail"), // JSON ReplacementDecision
+    correlationId: text("correlation_id").notNull(),
+    createdAt: text("created_at").notNull(),
+  },
+  (t) => [index("campaign_completion_campaign_idx").on(t.campaignId)],
+);
+
+export const campaignPostmortems = sqliteTable(
+  "campaign_postmortems",
+  {
+    id: text("id").primaryKey(),
+    campaignId: text("campaign_id")
+      .notNull()
+      .references(() => campaigns.id),
+    plannedEffortHours: integer("planned_effort_hours"),
+    plannedRewardCents: integer("planned_reward_cents"),
+    plannedApprovalProbability: integer("planned_approval_probability"), // 0..100
+    actualEffortHours: integer("actual_effort_hours"),
+    actualRewardCents: integer("actual_reward_cents"),
+    actualApproval: text("actual_approval").notNull(), // APPROVED | REJECTED | PENDING | UNKNOWN
+    contentPerformance: text("content_performance"), // JSON
+    submissionAttempts: integer("submission_attempts").notNull().default(0),
+    rejectionReasons: text("rejection_reasons").notNull().default("[]"), // JSON
+    toolCostCents: integer("tool_cost_cents"),
+    timeCostHours: integer("time_cost_hours"),
+    lessons: text("lessons").notNull().default("[]"), // JSON
+    learningEntries: text("learning_entries").notNull().default("[]"), // JSON
+    confidence: integer("confidence").notNull().default(0),
+    notes: text("notes").notNull().default(""),
+    correlationId: text("correlation_id").notNull(),
+    createdAt: text("created_at").notNull(),
+  },
+  (t) => [uniqueIndex("campaign_postmortem_campaign_unique").on(t.campaignId)],
+);
+
+export const campaignSourceReliability = sqliteTable(
+  "campaign_source_reliability",
+  {
+    id: text("id").primaryKey(),
+    source: text("source").notNull(),
+    campaignCount: integer("campaign_count").notNull().default(0),
+    approvalRate: integer("approval_rate"),
+    rejectionRate: integer("rejection_rate"),
+    rewardVarianceCents2: integer("reward_variance_cents2"),
+    averageValuePerHourCents: integer("average_value_per_hour_cents"),
+    averageReviewTimeHours: integer("average_review_time_hours"),
+    completionRate: integer("completion_rate"),
+    reliabilityScore: integer("reliability_score"),
+    notes: text("notes").notNull().default("[]"), // JSON
+    correlationId: text("correlation_id").notNull(),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (t) => [uniqueIndex("source_reliability_unique").on(t.source)],
+);
+
+export const notifications = sqliteTable(
+  "notifications",
+  {
+    id: text("id").primaryKey(),
+    kind: text("kind").notNull(),
+    campaignId: text("campaign_id"),
+    submissionId: text("submission_id"),
+    title: text("title").notNull(),
+    body: text("body").notNull(),
+    severity: text("severity").notNull().default("info"),
+    dedupKey: text("dedup_key").notNull(),
+    readAt: text("read_at"),
+    correlationId: text("correlation_id").notNull(),
+    createdAt: text("created_at").notNull(),
+  },
+  (t) => [index("notification_dedup_idx").on(t.dedupKey, t.createdAt), index("notification_created_idx").on(t.createdAt)],
 );

@@ -75,6 +75,16 @@ repos.tasks.enqueue({
   payload: {},
 });
 
+// Phase 6: submission status checks + reward tracking + completion engine
+// scan every 5 minutes (submission_pipeline is chained from publishing).
+const submissionIdem = `submission_scan:${Math.floor(Date.now() / 300_000)}`;
+repos.tasks.enqueue({
+  jobType: "submission_scan",
+  correlationId: `submission-${submissionIdem}`,
+  idempotencyKey: submissionIdem,
+  payload: {},
+});
+
 scheduler.start(2000);
 console.log(`[agent] worker ${scheduler.workerId} running on ${redactString(env.DATABASE_PATH)}`);
 
@@ -137,6 +147,16 @@ async function scheduleRecurring(): Promise<void> {
       payload: {},
     });
   }, 10 * 60_000).unref?.();
+
+  setInterval(() => {
+    const idem = `submission_scan:${Math.floor(Date.now() / 300_000)}`;
+    repos.tasks.enqueue({
+      jobType: "submission_scan",
+      correlationId: `submission-${idem}`,
+      idempotencyKey: idem,
+      payload: {},
+    });
+  }, 5 * 60_000).unref?.();
 
   setInterval(() => {
     const idem = `daily_planning:${new Date().toISOString().slice(0, 10)}`;

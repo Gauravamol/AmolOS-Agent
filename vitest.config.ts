@@ -19,6 +19,7 @@ export default defineConfig({
       "@amolos/content": root("./packages/content/src/index.ts"),
       "@amolos/research": root("./packages/research/src/index.ts"),
       "@amolos/operations": root("./packages/operations/src/index.ts"),
+      "@amolos/submission": root("./packages/submission/src/index.ts"),
     },
   },
   test: {

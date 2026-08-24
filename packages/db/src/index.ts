@@ -70,6 +70,19 @@ export {
   type MonetizationAssessmentRow,
   type EmailClassificationRow,
 } from "./operations.js";
+export {
+  CampaignSubmissionRepo,
+  SubmissionProofRepo,
+  RejectionAnalysisRepo,
+  CampaignRewardRepo,
+  CampaignCompletionRepo,
+  CampaignPostmortemRepo,
+  SourceReliabilityRepo,
+  NotificationRepo,
+  type CampaignSubmissionRow,
+  type SubmissionProofRow,
+  type CampaignRewardRow,
+} from "./submission.js";
 
 /** Convenience container wiring all repositories to one database handle. */
 import type { DbHandle } from "./client.js";
@@ -85,6 +98,7 @@ import { AudienceRepo, LlmExecutionRepo } from "./observability-content.js";
 import { ResearchRepo, SelfEvaluationRepo, LearningRepo } from "./research.js";
 import { PlatformPostRepo, AnalyticsRepo } from "./publishing.js";
 import { CampaignTaskRepo, ToolchainPlanRepo, HumanCheckpointRepo, MonetizationRepo, EmailClassificationRepo } from "./operations.js";
+import { CampaignSubmissionRepo, SubmissionProofRepo, RejectionAnalysisRepo, CampaignRewardRepo, CampaignCompletionRepo, CampaignPostmortemRepo, SourceReliabilityRepo, NotificationRepo } from "./submission.js";
 import { StateMachineService } from "@amolos/core";
 import { createStateMachineStore } from "./state-machine-store.js";
 
@@ -113,6 +127,14 @@ export interface Repos {
   humanCheckpoints: HumanCheckpointRepo;
   monetization: MonetizationRepo;
   emailClassifications: EmailClassificationRepo;
+  submissions: CampaignSubmissionRepo;
+  submissionProofs: SubmissionProofRepo;
+  rejectionAnalyses: RejectionAnalysisRepo;
+  rewards: CampaignRewardRepo;
+  completions: CampaignCompletionRepo;
+  campaignPostmortems: CampaignPostmortemRepo;
+  sourceReliability: SourceReliabilityRepo;
+  notifications: NotificationRepo;
 }
 
 export function createRepos(handle: DbHandle): Repos {
@@ -143,5 +165,13 @@ export function createRepos(handle: DbHandle): Repos {
     humanCheckpoints: new HumanCheckpointRepo(handle.db),
     monetization: new MonetizationRepo(handle.db),
     emailClassifications: new EmailClassificationRepo(handle.db),
+    submissions: new CampaignSubmissionRepo(handle.db),
+    submissionProofs: new SubmissionProofRepo(handle.db),
+    rejectionAnalyses: new RejectionAnalysisRepo(handle.db),
+    rewards: new CampaignRewardRepo(handle.db),
+    completions: new CampaignCompletionRepo(handle.db),
+    campaignPostmortems: new CampaignPostmortemRepo(handle.db),
+    sourceReliability: new SourceReliabilityRepo(handle.db),
+    notifications: new NotificationRepo(handle.db),
   };
 }
