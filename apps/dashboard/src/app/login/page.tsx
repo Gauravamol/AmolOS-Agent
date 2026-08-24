@@ -35,8 +35,11 @@ function LoginForm() {
         setError(body?.error ?? "Login failed");
         return;
       }
-      const next = params.get("next") ?? "/dashboard";
-      router.push(next.startsWith("/") ? next : "/dashboard");
+      // Sanitize the redirect target: only same-origin app paths, and the
+      // bare root "/" resolves to the dashboard (it has no page of its own).
+      const raw = params.get("next") ?? "/dashboard";
+      const next = raw === "/" || !raw.startsWith("/") ? "/dashboard" : raw;
+      router.push(next);
       router.refresh();
     } catch {
       setError("Network error");
