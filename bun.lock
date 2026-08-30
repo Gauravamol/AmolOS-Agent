@@ -102,6 +102,16 @@
         "@amolos/core": "*",
       },
     },
+    "packages/operations": {
+      "name": "@amolos/operations",
+      "version": "0.1.0",
+      "dependencies": {
+        "@amolos/content": "*",
+        "@amolos/core": "*",
+        "@amolos/integrations": "*",
+        "zod": "^3.23.0",
+      },
+    },
     "packages/research": {
       "name": "@amolos/research",
       "version": "0.1.0",
@@ -114,6 +124,16 @@
     "packages/security": {
       "name": "@amolos/security",
       "version": "0.1.0",
+    },
+    "packages/submission": {
+      "name": "@amolos/submission",
+      "version": "0.1.0",
+      "dependencies": {
+        "@amolos/content": "*",
+        "@amolos/core": "*",
+        "@amolos/intelligence": "*",
+        "zod": "^3.23.0",
+      },
     },
   },
   "packages": {
@@ -133,9 +153,13 @@
 
     "@amolos/intelligence": ["@amolos/intelligence@workspace:packages/intelligence"],
 
+    "@amolos/operations": ["@amolos/operations@workspace:packages/operations"],
+
     "@amolos/research": ["@amolos/research@workspace:packages/research"],
 
     "@amolos/security": ["@amolos/security@workspace:packages/security"],
+
+    "@amolos/submission": ["@amolos/submission@workspace:packages/submission"],
 
     "@drizzle-team/brocli": ["@drizzle-team/brocli@0.10.2", "", {}, "sha512-z33Il7l5dKjUgGULTqBsQBQwckHh5AbIuxhdsIxDDiZAzBOrZO6q9ogcWC65kU382AfynTfgNumVcNIjuIua6w=="],
 

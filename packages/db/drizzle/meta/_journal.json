@@ -43,6 +43,13 @@
       "when": 1787587829121,
       "tag": "0005_deep_stellaris",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "6",
+      "when": 1788111600179,
+      "tag": "0006_foamy_blue_blade",
+      "breakpoints": true
     }
   ]
 }

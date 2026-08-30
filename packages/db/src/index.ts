@@ -1,5 +1,6 @@
 export * from "./schema.js";
 export { openDatabase, nowIso, type DB, type DbHandle } from "./client.js";
+export { ensureDatabase, type EnsureDatabaseOptions } from "./bootstrap.js";
 export { createStateMachineStore } from "./state-machine-store.js";
 export { TaskRepository, type TaskRow, type NewTask } from "./task-repo.js";
 export { ObservabilityRepo } from "./observability.js";
@@ -71,6 +72,11 @@ export {
   type EmailClassificationRow,
 } from "./operations.js";
 export {
+  CredentialRepo,
+  type CredentialRow,
+  type CredentialEventRow,
+} from "./credentials.js";
+export {
   CampaignSubmissionRepo,
   SubmissionProofRepo,
   RejectionAnalysisRepo,
@@ -99,6 +105,7 @@ import { ResearchRepo, SelfEvaluationRepo, LearningRepo } from "./research.js";
 import { PlatformPostRepo, AnalyticsRepo } from "./publishing.js";
 import { CampaignTaskRepo, ToolchainPlanRepo, HumanCheckpointRepo, MonetizationRepo, EmailClassificationRepo } from "./operations.js";
 import { CampaignSubmissionRepo, SubmissionProofRepo, RejectionAnalysisRepo, CampaignRewardRepo, CampaignCompletionRepo, CampaignPostmortemRepo, SourceReliabilityRepo, NotificationRepo } from "./submission.js";
+import { CredentialRepo } from "./credentials.js";
 import { StateMachineService } from "@amolos/core";
 import { createStateMachineStore } from "./state-machine-store.js";
 
@@ -135,6 +142,7 @@ export interface Repos {
   campaignPostmortems: CampaignPostmortemRepo;
   sourceReliability: SourceReliabilityRepo;
   notifications: NotificationRepo;
+  credentials: CredentialRepo;
 }
 
 export function createRepos(handle: DbHandle): Repos {
@@ -173,5 +181,6 @@ export function createRepos(handle: DbHandle): Repos {
     campaignPostmortems: new CampaignPostmortemRepo(handle.db),
     sourceReliability: new SourceReliabilityRepo(handle.db),
     notifications: new NotificationRepo(handle.db),
+    credentials: new CredentialRepo(handle.db),
   };
 }

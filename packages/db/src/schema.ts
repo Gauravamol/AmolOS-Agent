@@ -994,3 +994,68 @@ export const notifications = sqliteTable(
   },
   (t) => [index("notification_dedup_idx").on(t.dedupKey, t.createdAt), index("notification_created_idx").on(t.createdAt)],
 );
+
+/**
+ * Credential Vault — operator-managed platform credentials (Phase: runtime
+ * credential management). Secrets are stored ONLY as an AES-256-GCM
+ * encrypted blob (encrypted_secret); the plaintext never leaves the vault
+ * service and is never returned by any API. Every mutation is recorded in
+ * platform_credential_events (append-only, no secret values).
+ */
+export const platformCredentials = sqliteTable(
+  "platform_credentials",
+  {
+    id: text("id").primaryKey(),
+    /** Platform key: youtube | instagram | gmail | whop | x | linkedin | facebook | tiktok | discord | telegram | reddit | smtp | custom:<name> */
+    platform: text("platform").notNull(),
+    /** oauth_refresh | access_token | api_key | username_password | custom_json */
+    kind: text("kind").notNull(),
+    /** Human label, e.g. "Main YouTube channel". */
+    label: text("label").notNull(),
+    /** UNVERIFIED | VERIFIED | INVALID | EXPIRED | DISABLED */
+    status: text("status").notNull().default("UNVERIFIED"),
+    /** Soft on/off switch — disabled credentials are never resolved for use. */
+    enabled: integer("enabled", { mode: "boolean" }).notNull().default(true),
+    /** Bumped on every secret replacement (rotate/replace = new version). */
+    version: integer("version").notNull().default(1),
+    /** AES-256-GCM encrypted canonical JSON of the credential fields. */
+    encryptedSecret: text("encrypted_secret").notNull(),
+    /** JSON array of stored field names (e.g. ["client_id","client_secret","refresh_token"]). */
+    fieldNames: text("field_names").notNull(),
+    /** JSON object field→masked preview (e.g. {"refresh_token":"1abc…wxyz"}); computed at write time. */
+    maskedPreview: text("masked_preview").notNull(),
+    /** Non-secret account identifier (channel name / email / handle). */
+    accountIdentifier: text("account_identifier"),
+    /** Encrypted JSON {accessToken, expiresAt} — rotated OAuth access tokens. */
+    tokenState: text("token_state"),
+    /** When this credential expires (token expiry), ISO string. */
+    expiresAt: text("expires_at"),
+    lastVerifiedAt: text("last_verified_at"),
+    /** JSON {ok, detail, mode, checkedAt} — the latest verification outcome. */
+    lastVerifiedResult: text("last_verified_result"),
+    lastUsedAt: text("last_used_at"),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (t) => [
+    index("platform_credential_platform_idx").on(t.platform, t.enabled),
+    index("platform_credential_updated_idx").on(t.updatedAt),
+  ],
+);
+
+/** Append-only credential audit trail. Secrets are NEVER included. */
+export const platformCredentialEvents = sqliteTable(
+  "platform_credential_events",
+  {
+    id: text("id").primaryKey(),
+    credentialId: text("credential_id").notNull(), // no FK — audit survives deletion
+    /** created | updated | secret_replaced | verified | token_refreshed | usage_result | status_changed | enabled | disabled | deleted */
+    action: text("action").notNull(),
+    /** operator:<username> | agent:<job> | system */
+    actor: text("actor").notNull(),
+    /** JSON detail (labels, statuses, verification outcomes — never secret values). */
+    detail: text("detail"),
+    createdAt: text("created_at").notNull(),
+  },
+  (t) => [index("platform_credential_event_cred_idx").on(t.credentialId, t.createdAt)],
+);

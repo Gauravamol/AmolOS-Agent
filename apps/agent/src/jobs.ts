@@ -101,6 +101,13 @@ import {
 } from "@amolos/submission";
 import type { CampaignScoreResult } from "@amolos/intelligence";
 import { readFile } from "node:fs/promises";
+import {
+  CredentialVault,
+  resolvePublisher,
+  resolveAnalyticsAdapter,
+  isAuthFailure,
+  vaultFromEnv,
+} from "@amolos/credentials";
 
 export interface JobContext {
   repos: Repos;
@@ -124,6 +131,13 @@ export interface JobDeps {
   submissionProviders?: Record<string, SubmissionProvider>;
   /** Real Z.AI audio provider (ASR + TTS); defaults to the SDK session. */
   audio?: ZaiAudioProvider;
+  /**
+   * Credential Vault factory (runtime platform credentials). Called per job
+   * run with that run's repos; null (the default when no DB_ENCRYPTION_KEY is
+   * configured) keeps env-based providers. Tests inject a vault with a test
+   * cipher + mocked fetch.
+   */
+  vaultFactory?: (repos: Repos) => CredentialVault | null;
 }
 
 /** Read decision thresholds from system_settings (validated, with defaults). */
@@ -229,6 +243,14 @@ function joinCampaign(
  * trigger content work, exactly per their CONTENT_MODE.
  */
 export function createJobHandlers(deps: JobDeps = { llm: null }): Record<string, JobHandler> {
+  /**
+   * Default vault factory: a Credential Vault backed by DB_ENCRYPTION_KEY.
+   * Returns null (env-credential fallback) when the key is absent/invalid —
+   * tests inject their own factory with a test cipher + mocked fetch.
+   */
+  const defaultVaultFactory = (repos: Repos): CredentialVault | null =>
+    vaultFromEnv({ DB_ENCRYPTION_KEY: process.env.DB_ENCRYPTION_KEY }, repos);
+
   const extractor = new RuleExtractionEngine();
   const scorer = new ScoringService();
   const compiler = new RequirementCompiler();
@@ -1075,7 +1097,17 @@ export function createJobHandlers(deps: JobDeps = { llm: null }): Record<string,
         platforms,
         contentMode: reqRow.contentMode as ResearchReport["recommendedMode"] extends string ? never : never,
         requirements: JSON.parse(reqRow.requirements),
-        providers: [new WhopCampaignResearchProvider({ apiKey: process.env.WHOP_API_KEY })],
+        // Vault-first Whop API key (runtime credential), env as fallback.
+        providers: [
+          new WhopCampaignResearchProvider({
+            apiKey:
+              (() => {
+                const vault = (deps.vaultFactory ?? defaultVaultFactory)(repos);
+                const credential = vault?.resolve("whop");
+                return credential?.fields.api_key ?? process.env.WHOP_API_KEY;
+              })() ?? undefined,
+          }),
+        ],
       } as Parameters<typeof researchAgent.research>[0]);
       const saved = repos.research.save(report, task.correlationId);
 
@@ -1579,7 +1611,23 @@ export function createJobHandlers(deps: JobDeps = { llm: null }): Record<string,
       if (!campaignId || !assetId) {
         throw toAppError(new Error("publishing requires payload.campaignId and payload.assetId"), "agent.jobs.publishing", task.correlationId);
       }
-      const publisher = publishers[platform];
+      // Credential Vault FIRST: when a runtime credential exists for the
+      // platform the publisher is rebuilt from the vault on every run, so a
+      // credential updated in the dashboard takes effect immediately. An
+      // existing-but-unusable vault credential takes over the platform — no
+      // silent fallback to legacy env providers.
+      const vault = (deps.vaultFactory ?? defaultVaultFactory)(repos);
+      let publisher = publishers[platform];
+      let vaultCredentialId: string | null = null;
+      if (vault) {
+        const resolution = await resolvePublisher(vault, platform);
+        if (resolution && "publisher" in resolution) {
+          publisher = resolution.publisher;
+          vaultCredentialId = resolution.credentialId;
+        } else if (resolution && "unavailable" in resolution) {
+          return { ok: false, status: "REQUIRES_CREDENTIALS", reason: resolution.unavailable };
+        }
+      }
       if (!publisher) {
         return { ok: false, status: "UNSUPPORTED", reason: `No publishing provider for platform ${platform}` };
       }
@@ -1666,8 +1714,15 @@ export function createJobHandlers(deps: JobDeps = { llm: null }): Record<string,
           actor: "agent:publishing",
           correlationId: task.correlationId,
           campaignId,
-          payload: { platform, platformPostId: result.platformPostId, url: result.url, assetId },
+          payload: { platform, platformPostId: result.platformPostId, url: result.url, assetId, viaVault: vaultCredentialId !== null },
         });
+        if (vault && vaultCredentialId) {
+          vault.recordUsage(vaultCredentialId, {
+            ok: true,
+            detail: `Published ${result.platformPostId} to ${platform}`,
+            actor: "agent:publishing",
+          });
+        }
         // Verify the published resource (§25).
         const verification = await publisher.verify(result.platformPostId);
         repos.platformPosts.updateStatus(postRow.id, "PUBLISHED", {
@@ -1704,6 +1759,24 @@ export function createJobHandlers(deps: JobDeps = { llm: null }): Record<string,
           errorCode: appErr.code ?? "EXTERNAL_SERVICE_ERROR",
           errorMessage: appErr.message ?? String(err),
         });
+        // A real 401/403 from the platform means the credential itself was
+        // rejected — mark it INVALID so the operator sees it on the
+        // Credentials page (and gets a notification) instead of silent retries.
+        if (vault && vaultCredentialId && isAuthFailure(err)) {
+          vault.recordUsage(vaultCredentialId, {
+            ok: false,
+            detail: `Platform rejected the credential during publishing: ${appErr.message ?? String(err)}`,
+            actor: "agent:publishing",
+          });
+          repos.notifications.notify({
+            kind: "CREDENTIAL_INVALID",
+            campaignId,
+            title: `Credential rejected by ${platform}`,
+            body: `The stored ${platform} credential was rejected (401/403) during publishing and is now marked INVALID. Open the Credentials page and paste the updated token/password — it takes effect immediately.`,
+            severity: "critical",
+            correlationId: task.correlationId,
+          });
+        }
         repos.events.emitEvent({
           eventType: "PUBLISH_FAILED",
           actor: "agent:publishing",
@@ -1727,9 +1800,35 @@ export function createJobHandlers(deps: JobDeps = { llm: null }): Record<string,
       if (!platform || !platformPostId) {
         return { ok: true, skipped: true, reason: "missing platform / platformPostId" };
       }
-      const adapter = analyticsAdapters[platform];
+      // Vault-first: rebuild the analytics adapter from the runtime
+      // credential when one exists (updates apply immediately).
+      const vault = (deps.vaultFactory ?? defaultVaultFactory)(repos);
+      let adapter = analyticsAdapters[platform];
+      let vaultCredentialId: string | null = null;
+      if (vault) {
+        const resolution = await resolveAnalyticsAdapter(vault, platform);
+        if (resolution) {
+          adapter = resolution.adapter;
+          vaultCredentialId = resolution.credentialId;
+        }
+      }
       if (!adapter) return { ok: false, status: "UNSUPPORTED", reason: `No analytics adapter for ${platform}` };
-      const raw = await adapter.collect(platformPostId);
+      let raw: Awaited<ReturnType<AnalyticsAdapter["collect"]>>;
+      try {
+        raw = await adapter.collect(platformPostId);
+      } catch (err) {
+        if (vault && vaultCredentialId && isAuthFailure(err)) {
+          vault.recordUsage(vaultCredentialId, {
+            ok: false,
+            detail: `Platform rejected the credential during analytics collection: ${err instanceof Error ? err.message : String(err)}`,
+            actor: "agent:analytics_collection",
+          });
+        }
+        throw err;
+      }
+      if (vault && vaultCredentialId) {
+        vault.recordUsage(vaultCredentialId, { ok: true, detail: `Collected ${raw.length} metric(s) for ${platformPostId}`, actor: "agent:analytics_collection" });
+      }
       const snapshot = buildSnapshot({ platformPostId, platform, ageLabel, metrics: raw, correlationId: task.correlationId });
       repos.analytics.appendSnapshot(snapshot, campaignId || null, null);
       // Chain audience insight aggregation after every real snapshot.
@@ -2244,22 +2343,47 @@ export function createJobHandlers(deps: JobDeps = { llm: null }): Record<string,
      */
     email_classification: async ({ repos, task }): Promise<Record<string, unknown>> => {
       const correlationId = task.correlationId;
+      // Vault-first: a stored gmail credential (OAuth refresh token) is the
+      // real connection signal — the reader gets a freshly refreshed access
+      // token, so updating the credential in the UI is enough to connect.
+      const vault = (deps.vaultFactory ?? defaultVaultFactory)(repos);
+      let reader = new GmailReader();
+      let gmailCredentialId: string | null = null;
+      if (vault) {
+        const credential = vault.resolve("gmail");
+        if (credential) {
+          const accessToken = await vault.getFreshAccessToken(credential);
+          if (accessToken) {
+            reader = new GmailReader({
+              accessToken,
+              clientId: credential.fields.client_id,
+              clientSecret: credential.fields.client_secret,
+              fetchImpl: vault.fetch,
+            });
+            gmailCredentialId = credential.id;
+          } else {
+            return { ok: true, skipped: true, reason: "gmail credential in the vault was rejected — replace it on the Credentials page" };
+          }
+        }
+      }
       const gmail = repos.oauth.list().find((c) => c.provider === "gmail");
-      if (!gmail || gmail.status !== "CONNECTED") {
+      if (!gmailCredentialId && (!gmail || gmail.status !== "CONNECTED")) {
         return {
           ok: true,
           skipped: true,
-          reason: `gmail connection status=${gmail?.status ?? "NOT_CONNECTED"} — email intelligence requires credentials`,
+          reason: `gmail connection status=${gmail?.status ?? "NOT_CONNECTED"} — add a Gmail credential on the Credentials page`,
         };
       }
       // Gmail is connected: fetch real campaign-relevant emails and classify.
       // GmailReader reports its own honest status when credentials are absent.
-      const reader = new GmailReader();
       const health = await reader.health();
       if (!health.healthy) {
         return { ok: true, skipped: true, reason: `gmail reader unhealthy: ${health.detail}` };
       }
       const fetched = await reader.fetchCampaignEmails();
+      if (gmailCredentialId && vault) {
+        vault.recordUsage(gmailCredentialId, { ok: true, detail: `Fetched ${fetched.length} email(s)`, actor: "agent:email_classification" });
+      }
       // GmailMessageSummary has no messageId — synthesize a stable id per message.
       const emails = fetched.map((m, i) => ({
         messageId: `gmail:${m.receivedAt}:${i}:${m.subject.slice(0, 40)}`,

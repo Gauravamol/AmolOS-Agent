@@ -1,5 +1,5 @@
 /** Password hashing with scrypt (no native deps). Format: scrypt$N$r$p$salt$hash */
-import { randomBytes, scrypt as _scrypt, timingSafeEqual } from "node:crypto";
+import { randomBytes, scrypt as _scrypt, scryptSync, timingSafeEqual } from "node:crypto";
 import { promisify } from "node:util";
 
 const scrypt = promisify(_scrypt) as (
@@ -16,6 +16,16 @@ const P = 1;
 export async function hashPassword(password: string): Promise<string> {
   const salt = randomBytes(16);
   const derived = await scrypt(password, salt, KEYLEN);
+  return `scrypt$${N}$${R}$${P}$${salt.toString("base64url")}$${derived.toString("base64url")}`;
+}
+
+/**
+ * Synchronous variant of hashPassword (identical format) for bootstrap paths
+ * that cannot await (e.g. the dashboard's first database open).
+ */
+export function hashPasswordSync(password: string): string {
+  const salt = randomBytes(16);
+  const derived = scryptSync(password, salt, KEYLEN);
   return `scrypt$${N}$${R}$${P}$${salt.toString("base64url")}$${derived.toString("base64url")}`;
 }
 

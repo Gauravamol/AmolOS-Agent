@@ -1,5 +1,5 @@
-import { openDatabase, createRepos } from "@amolos/db";
-import { loadEnv } from "@amolos/config";
+import { openDatabase, createRepos, ensureDatabase } from "@amolos/db";
+import { loadEnv, credentialStatus } from "@amolos/config";
 import { createLlmRegistry, MediaProviderRegistry, ZaiVisionAnalyzer } from "@amolos/integrations";
 import { Scheduler } from "./scheduler.js";
 import { createJobHandlers } from "./jobs.js";
@@ -7,6 +7,21 @@ import { redactString } from "@amolos/security";
 
 const env = loadEnv();
 const handle = openDatabase(env.DATABASE_PATH);
+// Self-healing boot: apply migrations + ensure the admin user exists so a
+// sandbox reset never leaves the agent (or the dashboard) unusable.
+const boot = ensureDatabase(handle, {
+  adminUsername: env.ADMIN_USERNAME,
+  adminPassword: env.ADMIN_PASSWORD,
+  providers: Object.entries(credentialStatus(env)).map(([provider, configured]) => ({
+    provider,
+    credentialsConfigured: configured,
+  })),
+});
+if (boot.migrated || boot.seededAdmin || boot.ensuredProviders > 0) {
+  console.log(
+    `[agent] database bootstrap: migrated=${boot.migrated} adminSeeded=${boot.seededAdmin} providersEnsured=${boot.ensuredProviders}`,
+  );
+}
 const repos = createRepos(handle);
 
 // LLM registry: Z.AI primary (SDK session, zero-cost-first; HTTP when a key

@@ -180,3 +180,33 @@ Stage Summary:
 - Still honest: YouTube/Instagram publishing REQUIRES_CREDENTIALS; Whop submission UNSUPPORTED (manual-assisted); audience demographics UNKNOWN (no endpoint); analytics empty without platform tokens.
 - Everything added is real and working — no mocks posing as live, no fabricated data anywhere.
 - Next: live platform credentials would activate publishing/submission end-to-end; nothing else blocks daily operation.
+
+---
+Task ID: 8
+Agent: main (Super Z)
+Task: Runtime Credential Vault — add/replace platform credentials anytime (user request: YT/IG/password changes should reach the agent instantly) + sandbox-reset self-healing.
+
+Work Log:
+- INSPECT: sandbox had been reset again (.env stub, no DB, dev server down; code safe in git at phase-7 commit). Existing credential infrastructure was env-only: oauth_connections table unused for writes, createTokenCipher never wired into production, publishers built from process.env at agent start.
+- Phase A (recovery + self-healing):
+  - Regenerated .env (AUTH_SECRET, DB_ENCRYPTION_KEY, admin creds, DATABASE_PATH).
+  - packages/config: ensureRuntimeSecrets() — absent required secrets are generated once and persisted to gitignored .env.runtime (survives platform .env wipes); loader merges .env + .env.runtime; explicit env always wins; invalid (not absent) values still fail fast; production never auto-generates.
+  - packages/security: hashPasswordSync (identical scrypt format) for synchronous bootstrap.
+  - packages/db: ensureDatabase() — journal-based migrate under a cross-process mkdir lock (applies PENDING migrations, not just fresh schema) + idempotent admin seed + provider-row ensure. Wired into agent main.ts AND dashboard getRepos() (hot-reload-safe singleton revalidation).
+- Phase B (Credential Vault):
+  - Migration 0006: platform_credentials (encrypted secret blob, field names, masked previews, version, status, token state, expiry, verification/usage stamps) + platform_credential_events (append-only, no FK so audit survives deletion).
+  - New @amolos/credentials package: PLATFORM_SPECS matrix (youtube/instagram/gmail/whop/x/linkedin/facebook/tiktok/discord/telegram/reddit/smtp + custom:<name>) × kinds (oauth_refresh/access_token/api_key/username_password/custom_json) with per-field secret flags, honest verify modes and REAL how-to-obtain guidance.
+  - CredentialVault: create/replaceSecret (version bump + honest verification reset)/updateMeta/setEnabled/remove/verify/resolve (VERIFIED>UNVERIFIED>EXPIRED, INVALID+DISABLED skipped)/getFreshAccessToken (Google refresh + encrypted tokenState cache + invalid_grant→INVALID)/recordUsage (real 401/403→INVALID). Secrets only ever decrypted in-process; masked previews computed at write time; events never contain values.
+  - Verification engine: REAL calls to official endpoints only — Google token refresh + channels.list (channel title reported) / gmail profile, YouTube API-key public call, Graph API (IG/FB), Whop GET /user, X /2/users/me, LinkedIn userinfo, TikTok user/info, Discord users/@me, Telegram getMe, and a genuine SMTP TLS+AUTH LOGIN handshake with DNS/private-range SSRF guards. "none" modes honestly stay UNVERIFIED.
+  - Agent integration (vault-first, rebuilt per job run → UI updates take effect immediately, no restart): publishing job (resolvePublisher; unavailable vault credential takes over the platform — no silent env fallback), analytics job (resolveAnalyticsAdapter), email_classification (GmailReader with vault-refreshed token + client creds), whop research (vault api_key first). Real 401/403 during publishing/analytics → credential INVALID + critical CREDENTIAL_INVALID notification with actionable guidance.
+  - API: GET/POST /api/credentials (masked list + specs; create, audit-logged), PATCH/DELETE /[id] (meta update / secret replacement / enable / delete), POST /[id]/verify (20s cooldown), GET /[id]/events. All session-authed; secrets never echoed.
+  - Dashboard: /credentials page (add form with dynamic per-kind fields + collapsible real guidance, cards with status/masked fields/version/last-verified, Verify/Replace/Disable/History/Delete actions), nav link, settings secrets panel updated to point at the vault.
+- Tests: tests/credentials.test.ts (21) — masking, spec matrix, encryption/no-leak, validation, replace/instant-effect, resolution ranking, usage INVALID marking, audit-without-secrets, google refresh/invalid_grant, all 8 identity endpoints ok/401, SMTP SSRF guards, honest UNVERIFIED, token caching, vaultFromEnv, ensureDatabase idempotency, hashPasswordSync compat, ensureRuntimeSecrets generation/stability. tests/credentials-e2e.test.ts (7) — REAL publishing job with vault credential (token from vault refresh used in upload init), replace-secret → next run uses NEW token (no restart), 401 → INVALID + notification + honest refusal, env-fallback unchanged, api_key honestly cannot publish, gmail vault activation, honest skip without credential.
+- Gates: 364/364 tests (22 files), typecheck, lint (0 errors), build — all green. Dev server + agent restarted on the live DB (migration 0006 applied).
+- LIVE E2E (real dashboard): login → /credentials renders → UI add form (platform/kind/dynamic fields/guidance) → stored 'Whop dashboard key' encrypted → Verify performed a REAL api.whop.com round-trip → honest INVALID "Whop API rejected the key" → Delete cleans up. API flow: fake YouTube oauth_refresh → REAL oauth2.googleapis.com response invalid_client → INVALID with actionable detail; replace-secret v1→v2; raw DB verified AES-256-GCM (no plaintext); audit trail created→verified→secret_replaced. Screenshots: download/credentials-page-empty.png, credentials-add-form.png, credentials-stored.png, credentials-verified-live.png, dashboard-after-vault.png.
+
+Stage Summary:
+- The operator can now add or replace ANY platform credential at ANY time from the dashboard; the agent consumes vault credentials per job run, so a password/token change reaches the agent on the next job — no restart, no .env editing (YouTube refresh-token flow activates real publishing end-to-end once a genuine token is pasted).
+- Honest statuses enforced: VERIFIED only after the platform's own endpoint accepted the credential; replaced secrets reset to UNVERIFIED; real 401/403 marks INVALID and notifies; unsupported verifications never fake success.
+- Sandbox resilience: .env wipes and fresh/empty databases now self-heal (env secrets regenerate into .env.runtime; schema + admin seed auto-provision) for the agent AND the dashboard.
+- Still honest: no real YouTube/Instagram/Whop tokens exist in this environment (fake-token verifications correctly fail against the real endpoints); Whop submission remains UNSUPPORTED (no public endpoint).

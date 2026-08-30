@@ -65,20 +65,25 @@ export default async function SettingsPage() {
 
       <div className="panel">
         <h3>Secrets &amp; credentials</h3>
+        <p style={{ color: "var(--muted)", marginTop: 0 }}>
+          Platform credentials (YouTube, Instagram, Gmail, Whop…) are managed on the{" "}
+          <a href="/credentials">Credentials</a> page — add or replace them at any time; the agent picks
+          changes up immediately. They are encrypted at rest (AES-256-GCM) and never displayed again.
+        </p>
         <table>
-          <thead><tr><th>Integration</th><th>Configured?</th></tr></thead>
+          <thead><tr><th>Integration (env-based fallback)</th><th>Configured?</th></tr></thead>
           <tbody>
             {Object.entries(creds).map(([name, ok]) => (
               <tr key={name}>
                 <td>{name}</td>
-                <td><span className={`badge ${ok ? "ok" : "warn"}`}>{ok ? "credentials present" : "not configured"}</span></td>
+                <td><span className={`badge ${ok ? "ok" : "warn"}`}>{ok ? "env credentials present" : "not configured"}</span></td>
               </tr>
             ))}
           </tbody>
         </table>
         <p style={{ color: "var(--muted)" }}>
-          Secrets live in environment variables only (.env) and are never displayed or stored in the
-          database in plaintext. OAuth tokens, when connected, are encrypted with AES-256-GCM.
+          The table above shows legacy .env-based configuration only — vault credentials (Credentials page)
+          always take precedence when present. OAuth tokens, when connected, are encrypted with AES-256-GCM.
         </p>
       </div>
     </div>

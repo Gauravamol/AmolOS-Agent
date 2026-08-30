@@ -11,6 +11,7 @@ const NAV = [
   ["/submissions", "Submissions"],
   ["/rewards", "Rewards"],
   ["/analytics", "Analytics"],
+  ["/credentials", "Credentials"],
   ["/accounts", "Accounts"],
   ["/integrations", "Integrations"],
   ["/agent", "Agent"],
