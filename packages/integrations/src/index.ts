@@ -33,6 +33,13 @@ export {
   type MediaRegistryOptions,
 } from "./media/registry.js";
 export {
+  ZaiAudioProvider,
+  type AsrTranscription,
+  type TtsResult,
+  type ZaiAudioModule,
+  type ZaiAudioProviderOptions,
+} from "./media/zai-audio-provider.js";
+export {
   UnavailableMediaProvider,
   type ImageProvider,
   type VideoProvider,

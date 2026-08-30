@@ -16,6 +16,7 @@ const NAV = [
   ["/agent", "Agent"],
   ["/tasks", "Tasks"],
   ["/human-checkpoints", "Checkpoints"],
+  ["/notifications", "Notifications"],
   ["/logs", "Logs"],
   ["/settings", "Settings"],
 ] as const;

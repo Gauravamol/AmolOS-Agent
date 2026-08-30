@@ -127,3 +127,24 @@ export {
   type PaymentRequest,
   type PaymentSafetyConfig,
 } from "./payment-safety.js";
+
+// Autonomy governor (system completion)
+export {
+  AutonomyGovernor,
+  AUTO_JOIN_TRUST_FLOOR,
+  AUTO_JOIN_TOTAL_FLOOR,
+  AUTONOMY_LEVELS,
+  autonomyLevelName,
+  loadAutonomyLevel,
+  type AutonomyAction,
+  type AutonomyContext,
+  type AutonomyDecision,
+  type AutonomyVerdict,
+} from "./autonomy.js";
+
+// Audience insight aggregation (system completion)
+export {
+  aggregateAudienceInsight,
+  type AudienceInsightResult,
+  type SnapshotMetric,
+} from "./audience-insights.js";

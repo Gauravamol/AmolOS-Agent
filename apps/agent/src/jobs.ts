@@ -31,6 +31,7 @@ import {
 import type { LlmRegistry } from "@amolos/integrations";
 import {
   ZaiVisionAnalyzer,
+  ZaiAudioProvider,
   MediaProviderRegistry,
   YouTubeProvider,
   InstagramProvider,
@@ -68,6 +69,10 @@ import {
   MonetizationIntelligenceEngine,
   EmailIntelligenceEngine,
   HumanEscalationEngine,
+  AutonomyGovernor,
+  loadAutonomyLevel,
+  autonomyLevelName,
+  aggregateAudienceInsight,
 } from "@amolos/operations";
 import {
   SubmissionRequirementCompiler,
@@ -117,6 +122,8 @@ export interface JobDeps {
   analytics?: Record<string, AnalyticsAdapter>;
   /** Phase 6 submission providers by platform (mock in tests; none live yet). */
   submissionProviders?: Record<string, SubmissionProvider>;
+  /** Real Z.AI audio provider (ASR + TTS); defaults to the SDK session. */
+  audio?: ZaiAudioProvider;
 }
 
 /** Read decision thresholds from system_settings (validated, with defaults). */
@@ -181,6 +188,36 @@ function campaignText(c: {
 }
 
 /**
+ * Join a CANDIDATE campaign through the legal state path
+ * (CANDIDATE → APPROVED → JOINING → ACTIVE). Returns true when the campaign
+ * reached ACTIVE. Used by the AutonomyGovernor-approved auto-join path and
+ * reusable by human-approval flows. Every hop is validated atomically by the
+ * state-machine service; an illegal hop stops the join honestly.
+ */
+function joinCampaign(
+  repos: Repos,
+  campaignId: string,
+  actor: string,
+  reason: string,
+  correlationId: string,
+): boolean {
+  try {
+    const before = repos.campaigns.getById(campaignId)?.status;
+    if (before !== "CANDIDATE") return false;
+    for (const step of ["APPROVED", "JOINING", "ACTIVE"] as const) {
+      repos.stateMachine.transition(campaignId, step, {
+        actor,
+        reason: `${reason} (autonomy join → ${step})`,
+        correlationId,
+      });
+    }
+    return repos.campaigns.getById(campaignId)?.status === "ACTIVE";
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Phase 2 + Phase 3 job handlers.
  *
  * Pipeline: campaign_intake → campaign_scoring → requirement_compilation
@@ -230,8 +267,14 @@ export function createJobHandlers(deps: JobDeps = { llm: null }): Record<string,
   // Phase 5: SSRF-safe resource fetcher + video self-inspector.
   const resourceFetcher = new ResourceFetcher();
   const videoVisionPort: VideoVisionPort | null = deps.vision ?? null;
-  // ASR port: a thin adapter around the SDK audio.asr module (optional).
-  const asrPort: VideoAsrPort | null = null; // wired when the SDK is reachable
+  // REAL ASR port (live-verified round-trip: TTS → WAV → ASR transcript).
+  // The SDK audio session provides genuine transcription for video
+  // self-inspection; when unavailable the inspector degrades honestly to
+  // transcript UNKNOWN.
+  const zaiAudio = deps.audio ?? new ZaiAudioProvider();
+  const asrPort: VideoAsrPort | null = {
+    transcribe: (audioPath: string) => zaiAudio.transcribe(audioPath),
+  };
   const videoInspector = new VideoSelfInspector(videoVisionPort, asrPort);
   const publishers = deps.publishers ?? {
     youtube: new YouTubeProvider({
@@ -260,6 +303,9 @@ export function createJobHandlers(deps: JobDeps = { llm: null }): Record<string,
   const monetizationEngine = new MonetizationIntelligenceEngine();
   const emailEngine = new EmailIntelligenceEngine();
   const escalationEngine = new HumanEscalationEngine();
+  // Autonomy governor: the agent.autonomy_level setting enforced for real
+  // on every consequential action (join / publish / submit / account / spend).
+  const autonomyGovernor = new AutonomyGovernor();
   // Phase 6: submission + proof + reward + completion engines.
   const submissionCompiler = new SubmissionRequirementCompiler();
   const proofEngine = new ProofEngine();
@@ -834,17 +880,59 @@ export function createJobHandlers(deps: JobDeps = { llm: null }): Record<string,
         platforms,
         rules,
       });
+
+      // LEARNING FEEDBACK LOOP (real closed loop): source reliability is
+      // computed from OBSERVED campaign outcomes (approval/rejection rates,
+      // reward variance, value/hour — Phase 6 §30). When enough history
+      // exists (>= 3 campaigns), it adjusts the trust score — bounded to
+      // ±10 — with explicit observed evidence in the reasoning. This is how
+      // the system actually learns from results instead of re-guessing.
+      const reliability = repos.sourceReliability.get(campaign.source);
+      let trustAdjustment = 0;
+      let reliabilityNote = "";
+      if (reliability?.reliabilityScore != null && reliability.campaignCount >= 3) {
+        // Bounded linear adjustment: reliability 50 = neutral; 100 = +10; 0 = -10.
+        trustAdjustment = Math.round(((reliability.reliabilityScore - 50) / 50) * 10);
+        reliabilityNote = ` Source reliability ${reliability.reliabilityScore}/100 from ${reliability.campaignCount} observed campaign(s) (approval ${reliability.approvalRate ?? "?"}%, rejection ${reliability.rejectionRate ?? "?"}%) adjusts trust by ${trustAdjustment >= 0 ? "+" : ""}${trustAdjustment}.`;
+      }
+      const adjustedTrust = Math.max(0, Math.min(100, score.trustScore + trustAdjustment));
+      const adjustedTotal = score.totalScore != null
+        ? Math.max(0, Math.min(100, Math.round(score.totalScore + (trustAdjustment / 2))))
+        : null;
+      if (trustAdjustment !== 0) {
+        repos.events.emitEvent({
+          eventType: "LEARNING_APPLIED_TO_SCORING",
+          actor: "agent:campaign_scoring",
+          correlationId: task.correlationId,
+          campaignId,
+          payload: {
+            source: campaign.source,
+            reliabilityScore: reliability?.reliabilityScore,
+            campaignCount: reliability?.campaignCount,
+            trustAdjustment,
+            before: score.trustScore,
+            after: adjustedTrust,
+          },
+        });
+      }
+      const scoreWithFeedback: typeof score = {
+        ...score,
+        trustScore: adjustedTrust,
+        totalScore: adjustedTotal,
+        reasoning: score.reasoning + reliabilityNote,
+      };
+
       const scoreRow = repos.intelligence.saveScore(
         campaignId,
         {
-          trustScore: score.trustScore,
-          economicScore: score.economicScore,
-          effortScore: score.effortScore,
-          riskScore: score.riskScore,
-          audienceFitScore: score.audienceFitScore,
-          totalScore: score.totalScore,
-          reasoning: score.reasoning,
-          confidence: score.confidence,
+          trustScore: scoreWithFeedback.trustScore,
+          economicScore: scoreWithFeedback.economicScore,
+          effortScore: scoreWithFeedback.effortScore,
+          riskScore: scoreWithFeedback.riskScore,
+          audienceFitScore: scoreWithFeedback.audienceFitScore,
+          totalScore: scoreWithFeedback.totalScore,
+          reasoning: scoreWithFeedback.reasoning,
+          confidence: scoreWithFeedback.confidence,
         },
         task.correlationId,
       );
@@ -864,7 +952,7 @@ export function createJobHandlers(deps: JobDeps = { llm: null }): Record<string,
       });
 
       const thresholds = loadThresholds(repos);
-      const decision = new DecisionEngine(thresholds).decide(score);
+      const decision = new DecisionEngine(thresholds).decide(scoreWithFeedback);
       repos.intelligence.saveDecision(
         campaignId,
         { decision: decision.decision, reasoning: decision.reasoning, scoreId: scoreRow.id },
@@ -1495,6 +1583,38 @@ export function createJobHandlers(deps: JobDeps = { llm: null }): Record<string,
       if (!publisher) {
         return { ok: false, status: "UNSUPPORTED", reason: `No publishing provider for platform ${platform}` };
       }
+      // AutonomyGovernor: publishing is gated by the autonomy level. At
+      // levels 0-1 publishing requires human approval (a checkpoint is
+      // created); at level 3 it always requires approval; 2 and 4 allow it.
+      // A checkpoint resolved by the operator (humanApproved) explicitly
+      // authorizes this specific publish.
+      const humanApproved = payload.humanApproved === true;
+      const pubAutonomy = loadAutonomyLevel(repos.settings.getNumber("agent.autonomy_level"));
+      const pubVerdict = humanApproved
+        ? { decision: "ALLOW" as const, reason: "Explicitly approved by the operator via a resolved human checkpoint.", effectiveLevel: pubAutonomy }
+        : autonomyGovernor.evaluate({ level: pubAutonomy, action: "PUBLISH_CONTENT" });
+      if (pubVerdict.decision !== "ALLOW") {
+        repos.events.emitEvent({
+          eventType: "PUBLISH_BLOCKED_BY_AUTONOMY",
+          actor: "agent:publishing",
+          correlationId: task.correlationId,
+          campaignId,
+          payload: { level: pubAutonomy, decision: pubVerdict.decision, reason: pubVerdict.reason },
+        });
+        if (pubVerdict.decision === "REQUIRE_HUMAN_APPROVAL") {
+          repos.humanCheckpoints.pause({
+            campaignId,
+            taskId: null,
+            correlationId: task.correlationId,
+            checkpoint: "PUBLISH_APPROVAL",
+            reason: "CAMPAIGN_AMBIGUITY",
+            question: `Publishing to ${platform} requires your approval (autonomy level ${pubAutonomy}, ${autonomyLevelName(pubAutonomy)}). Approve to publish asset ${assetId}.`,
+            requiredInput: "publish approval",
+            workflowState: { campaignId, assetId, platform },
+          });
+        }
+        return { ok: false, status: pubVerdict.decision, reason: pubVerdict.reason };
+      }
       const idempotencyKey = `publish:${platform}:${assetId}`;
       // Idempotency contract (§22): if a prior attempt already succeeded, return it.
       const prior = repos.platformPosts.getByIdempotencyKey(idempotencyKey);
@@ -1612,6 +1732,15 @@ export function createJobHandlers(deps: JobDeps = { llm: null }): Record<string,
       const raw = await adapter.collect(platformPostId);
       const snapshot = buildSnapshot({ platformPostId, platform, ageLabel, metrics: raw, correlationId: task.correlationId });
       repos.analytics.appendSnapshot(snapshot, campaignId || null, null);
+      // Chain audience insight aggregation after every real snapshot.
+      if (raw.length > 0) {
+        await repos.tasks.enqueue({
+          jobType: "audience_insights",
+          correlationId: task.correlationId,
+          idempotencyKey: `audience_insights:${Math.floor(Date.now() / 60_000)}`,
+          payload: {},
+        });
+      }
       repos.events.emitEvent({
         eventType: "ANALYTICS_SNAPSHOT_CAPTURED",
         actor: "agent:analytics_collection",
@@ -1672,25 +1801,42 @@ export function createJobHandlers(deps: JobDeps = { llm: null }): Record<string,
         .map((c) => ({ campaign: c, score: scores.get(c.id) }))
         .filter((x) => x.score && x.score.totalScore !== null)
         .sort((a, b) => (b.score!.totalScore ?? 0) - (a.score!.totalScore ?? 0));
-      const recommendations: Array<{ campaignId: string; name: string; score: number; reason: string }> = [];
+      const recommendations: Array<{ campaignId: string; name: string; score: number; reason: string; action?: string }> = [];
+      const autonomyLevel = loadAutonomyLevel(repos.settings.getNumber("agent.autonomy_level"));
+      let autoJoined = 0;
       for (const { campaign, score } of ranked.slice(0, available)) {
         const trust = score?.trustScore ?? 0;
         const total = score?.totalScore ?? 0;
-        // Replacement respects trust/economic/capacity constraints — at
-        // autonomy level 2 a human still approves the actual join.
+        // Replacement respects trust/economic/capacity constraints.
         if (trust < 40 || total < 50) {
           recommendations.push({ campaignId: campaign.id, name: campaign.name, score: total, reason: `Skipped (trust ${trust} < 40 or total ${total} < 50)` });
           continue;
         }
-        recommendations.push({ campaignId: campaign.id, name: campaign.name, score: total, reason: `Recommended for human approval (autonomy level 2): total ${total}, trust ${trust}` });
+        // The AutonomyGovernor decides: level 3+ with cleared floors may
+        // auto-join; below that the join is recommended for human approval.
+        const verdict = autonomyGovernor.evaluate({
+          level: autonomyLevel,
+          action: "JOIN_CAMPAIGN",
+          trustScore: trust,
+          totalScore: total,
+        });
+        if (verdict.decision === "ALLOW" && campaign.status === "CANDIDATE") {
+          const joined = joinCampaign(repos, campaign.id, "agent:campaign_replacement", verdict.reason, task.correlationId);
+          if (joined) {
+            autoJoined++;
+            recommendations.push({ campaignId: campaign.id, name: campaign.name, score: total, reason: `AUTO-JOINED (${autonomyLevelName(autonomyLevel)}): ${verdict.reason}`, action: "JOINED" });
+            continue;
+          }
+        }
+        recommendations.push({ campaignId: campaign.id, name: campaign.name, score: total, reason: `Recommended (${verdict.decision}, ${autonomyLevelName(autonomyLevel)}): ${verdict.reason}` });
       }
       repos.events.emitEvent({
         eventType: "REPLACEMENT_EVALUATED",
         actor: "agent:campaign_replacement",
         correlationId: task.correlationId,
-        payload: { available, candidates: candidates.length, recommendations },
+        payload: { available, candidates: candidates.length, recommendations, autonomyLevel, autoJoined },
       });
-      return { ok: true, available, candidates: candidates.length, recommendations };
+      return { ok: true, available, candidates: candidates.length, autonomyLevel, autoJoined, recommendations };
     },
 
     /**
@@ -3140,6 +3286,57 @@ export function createJobHandlers(deps: JobDeps = { llm: null }): Record<string,
         completions++;
       }
       return { ok: true, awaitingStatus: awaiting.length, chainedStatusChecks: chained, completionEvaluations: completions };
+    },
+
+    /**
+     * audience_insights (system completion): aggregate REAL analytics
+     * snapshots into per-platform audience insights. The strategy engine
+     * reads these — with data, generation becomes audience-aware; without
+     * data the insight honestly stays INSUFFICIENT_DATA.
+     */
+    audience_insights: async ({ repos, task }): Promise<Record<string, unknown>> => {
+      const correlationId = task.correlationId;
+      const platforms = new Set<string>();
+      for (const snap of repos.analytics.listRecent(500)) platforms.add(snap.platform);
+
+      const updated: Array<{ platform: string; dataAvailable: boolean; notes: string }> = [];
+      for (const platform of platforms) {
+        const snapshots = repos.analytics
+          .listRecent(500)
+          .filter((s) => s.platform === platform)
+          .map((s) => {
+            let metrics: Array<{ platform: string; metric: string; value: number; timestamp: string }> = [];
+            try {
+              metrics = JSON.parse(s.metrics) as typeof metrics;
+            } catch {
+              metrics = [];
+            }
+            return { capturedAt: s.capturedAt, metrics };
+          });
+        const insight = aggregateAudienceInsight(platform, snapshots);
+        // Persist into the audience repo the strategy engine already reads.
+        repos.audience.upsert({
+          platform,
+          dataAvailable: insight.dataAvailable,
+          ageBuckets: null,
+          geography: null,
+          activeTimes: null,
+          contentPreferences: null,
+          topics: null,
+          retentionPatterns: null,
+          engagementPatterns: insight.engagementPatterns,
+          followerGrowth: null,
+          notes: insight.notes,
+        });
+        updated.push({ platform, dataAvailable: insight.dataAvailable, notes: insight.notes });
+        repos.events.emitEvent({
+          eventType: "AUDIENCE_INSIGHT_UPDATED",
+          actor: "agent:audience_insights",
+          correlationId,
+          payload: { platform, dataAvailable: insight.dataAvailable, derivedFrom: insight.derivedFrom },
+        });
+      }
+      return { ok: true, platforms: [...platforms].length, updated };
     },
   };
 }
