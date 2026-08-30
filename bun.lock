@@ -22,6 +22,7 @@
         "@amolos/config": "*",
         "@amolos/content": "*",
         "@amolos/core": "*",
+        "@amolos/credentials": "*",
         "@amolos/db": "*",
         "@amolos/integrations": "*",
         "@amolos/intelligence": "*",
@@ -36,6 +37,7 @@
         "@amolos/config": "*",
         "@amolos/content": "*",
         "@amolos/core": "*",
+        "@amolos/credentials": "*",
         "@amolos/db": "*",
         "@amolos/integrations": "*",
         "@amolos/research": "*",
@@ -68,6 +70,16 @@
     "packages/core": {
       "name": "@amolos/core",
       "version": "0.1.0",
+    },
+    "packages/credentials": {
+      "name": "@amolos/credentials",
+      "version": "0.1.0",
+      "dependencies": {
+        "@amolos/core": "*",
+        "@amolos/db": "*",
+        "@amolos/integrations": "*",
+        "@amolos/security": "*",
+      },
     },
     "packages/db": {
       "name": "@amolos/db",
@@ -144,6 +156,8 @@
     "@amolos/content": ["@amolos/content@workspace:packages/content"],
 
     "@amolos/core": ["@amolos/core@workspace:packages/core"],
+
+    "@amolos/credentials": ["@amolos/credentials@workspace:packages/credentials"],
 
     "@amolos/dashboard": ["@amolos/dashboard@workspace:apps/dashboard"],
 
