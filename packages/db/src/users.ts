@@ -3,7 +3,7 @@ import { eq } from "drizzle-orm";
 import type { DB } from "./client.js";
 import { nowIso } from "./client.js";
 import { users, oauthConnections } from "./schema.js";
-import { hashPassword } from "@amolos/security";
+import { hashPassword, hashPasswordSync, verifyPassword } from "@amolos/security";
 
 export interface UserRow {
   id: string;
@@ -38,6 +38,39 @@ export class UserRepo {
 
   count(): number {
     return this.db.select({ id: users.id }).from(users).all().length;
+  }
+
+  listAll(): UserRow[] {
+    return this.db.select().from(users).all() as UserRow[];
+  }
+
+  /** Change an existing user's login password (scrypt hash replaced). */
+  updatePassword(userId: string, newPassword: string): void {
+    this.db
+      .update(users)
+      .set({ passwordHash: hashPasswordSync(newPassword), updatedAt: nowIso() })
+      .where(eq(users.id, userId))
+      .run();
+  }
+
+  /** Rename a user's login username. Returns false when the name is taken. */
+  updateUsername(userId: string, newUsername: string): boolean {
+    if (this.findByUsername(newUsername)?.id === userId) return true; // no-op
+    if (this.findByUsername(newUsername) !== null) return false;
+    this.db
+      .update(users)
+      .set({ username: newUsername, updatedAt: nowIso() })
+      .where(eq(users.id, userId))
+      .run();
+    return true;
+  }
+
+  /** Verify a password against a stored hash (used by the CLI smoke check). */
+  async checkPassword(userId: string, password: string): Promise<boolean> {
+    const row = this.db.select().from(users).where(eq(users.id, userId)).all()[0] as
+      | UserRow
+      | undefined;
+    return row !== undefined && (await verifyPassword(password, row.passwordHash));
   }
 }
 

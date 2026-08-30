@@ -21,7 +21,8 @@
     "db:generate": "drizzle-kit generate --config packages/db/drizzle.config.ts",
     "db:migrate": "tsx scripts/migrate.ts",
     "db:seed": "tsx scripts/seed.ts",
-    "db:push": "tsx scripts/migrate.ts && tsx scripts/seed.ts"
+    "db:push": "tsx scripts/migrate.ts && tsx scripts/seed.ts",
+    "admin:password": "tsx scripts/admin-password.ts"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",

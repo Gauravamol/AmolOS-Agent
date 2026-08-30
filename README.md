@@ -1,0 +1,190 @@
+# AmolOS-Agent — Local Setup Guide (Apne Computer Par Kaise Chalayein)
+
+AmolOS-Agent ek autonomous content-rewards operations platform hai: campaigns research karta hai, content generate/check karta hai, official APIs se publish karta hai, proof submit karta hai, rewards track karta hai — sab kuch honest statuses ke saath (koi bhi cheez fake nahi hoti).
+
+---
+
+## 1. Kya-Kya Chahiye (Requirements)
+
+| Cheez | Kyun | Kahan se |
+|---|---|---|
+| **Node.js v24+** | Runtime (engines field me >=24 required) | https://nodejs.org (LTS 24) |
+| **npm 10+** | Node ke saath aata hai | Node install hote hi mil jata hai |
+| **git** (optional) | Code versioning ke liye | https://git-scm.com |
+| **ffmpeg** (optional) | Audio/video inspection + ASR features ke liye | https://ffmpeg.org/download.html |
+
+Check karne ke liye:
+
+```bash
+node -v    # v24.x ya usse upar dikhna chahiye
+npm -v
+```
+
+> Windows par better-sqlite3 (database driver) ke prebuilt binaries aate hain, to normal `npm install` chal jata hai. Agar native build error aaye to "Visual Studio Build Tools" (Desktop C++ workload) install kar lena.
+
+---
+
+## 2. Code Apne Computer Par Kaise Layein
+
+Do tarike hain:
+
+1. **Folder copy**: Pura project folder (zip karke) apne computer par copy kar do — `node_modules`, `.next`, `.next-prod`, `data/`, `dev.log`, `.env*` ko copy karne ki zaroorat NAHI hai (ye sab fresh ban jayega).
+2. **Git se**: Agar tumne is project ko apne GitHub par push kiya hai:
+   ```bash
+   git clone <tumhara-repo-url>
+   cd amolos-agent
+   ```
+
+---
+
+## 3. Setup — Step by Step
+
+Project root folder ke andar (jahan `package.json` hai) ye commands chalao:
+
+### Step 1 — Dependencies install karo
+
+```bash
+npm install
+```
+
+### Step 2 — Apna username/password set karo (RECOMMENDED, sirf pehli baar)
+
+Project root me `.env` naam ki file banao aur apna login likh do — **BEFORE first start**:
+
+```env
+ADMIN_USERNAME=amol
+ADMIN_PASSWORD=TumharaApnaStrong!Password
+```
+
+> Ye sirf **pehli baar** database banne par use hota hai — tab ye credentials seed ho jaate hain.
+> Agar tum `.env` nahi banate, to dev default `admin` / `AmolAdmin!2026` se admin ban jata hai — baad me ek command se change kar sakte ho (Section 4 dekho).
+
+Baaki secrets (`AUTH_SECRET`, `DB_ENCRYPTION_KEY`) ki zaroorat nahi likhni — agar missing hain to system khud generate karke `.env.runtime` (gitignored) me save kar leta hai. Chaaho to apne bhi de sakte ho:
+
+```env
+# optional (32+ chars / 64 hex chars)
+AUTH_SECRET=<random-lambi-string>
+DB_ENCRYPTION_KEY=<64-hex-chars>
+```
+
+### Step 3 — Database initialize karo (ya skip karo — auto hota hai)
+
+```bash
+npm run db:push
+```
+
+Ye `data/amolos.db` (SQLite) bana deta hai — migrations + admin seed. **Actually ye step optional hai**: agent ya dashboard pehli baar start hote hi ye sab khud kar dete hain (self-healing boot).
+
+### Step 4 — DO terminals me start karo (dono chahiye)
+
+**Terminal 1 — Agent (engine jo actual kaam karta hai):**
+
+```bash
+npm run agent
+```
+
+**Terminal 2 — Dashboard (web UI):**
+
+```bash
+npm run dev
+```
+
+### Step 5 — Browser me kholo
+
+```
+http://localhost:3000
+```
+
+Login page khulega → apna username/password daalo → dashboard.
+
+---
+
+## 4. Username / Password — Sab Kuch Jo Tumhe Pata Hona Chahiye
+
+### Har baar daalna padega kya?
+
+**NAHI.** Login ek baar karo — session **24 ghante** tak yaad rehta hai (browser cookie). `SESSION_TTL_HOURS` se badal sakte ho `.env` me:
+
+```env
+SESSION_TTL_HOURS=168   # 1 hafta
+```
+
+### Default password kya hai?
+
+- Tumne Step 2 me apna `.env` likha → **wahi** username/password.
+- Nahi likha → `admin` / `AmolAdmin!2026`.
+
+### Password/username kabhi bhi change karna ho to?
+
+Ek command, bas (purana password ki zaroorat NAHI — ye forgotten-password reset tool bhi hai):
+
+```bash
+# Interactive (sab kuch pooch lega):
+npm run admin:password
+
+# Ya seedha:
+npm run admin:password -- --password NayaStrong!Pass2026
+
+# Username bhi saath me badalna ho:
+npm run admin:password -- --user admin --set-username amol --password NayaStrong!Pass2026
+```
+
+Change ke baad dashboard me logout karke naye credentials se login kar lo. Har change audit-log me record hota hai (password kabhi log/plaintext me nahi likha jata).
+
+> ⚠️ **Important:** `.env` me `ADMIN_PASSWORD` badalne se purana login password change NAHI hota (wo database me hash ke roop me pada hai). Hamesha upar wala command use karo.
+
+### YouTube/Instagram/platform ke passwords (agent wale)?
+
+Ye login se alag hain — **dashboard → Credentials page** use karo (`http://localhost:3000/credentials`):
+
+- Koi bhi platform, koi bhi time: add / replace / disable / delete
+- Password ya token change hua? Naya waha paste kar do — **agent next job turant naya use karta hai, restart kuch nahi karna padta**
+- "Verify" button real platform endpoint se check karta hai credential sahi hai ya nahi
+- Agar agent ko 401/403 milta hai to credential auto-INVALID mark hota hai aur notification aata hai
+
+---
+
+## 5. Optional Configuration (`.env`)
+
+| Variable | Kya karta hai | Default |
+|---|---|---|
+| `ZAI_API_KEY` | Real AI generation (LLM/image) ke liye Z.AI API key | absent → AI features honest skip |
+| `OLLAMA_BASE_URL` / `OLLAMA_MODEL` | Local Ollama fallback LLM | `http://localhost:11434` / `llama3.1` |
+| `SESSION_TTL_HOURS` | Login kitne ghante yaad rahe | `24` |
+| `DATABASE_PATH` | SQLite file ka path | `./data/amolos.db` |
+| `YOUTUBE_CLIENT_ID` / `INSTAGRAM_CLIENT_ID` etc. | OAuth app credentials (Google/Meta console se) | optional — vault UI bhi use kar sakte ho |
+
+Platform credentials (OAuth tokens, API keys, SMTP) `.env` me daalne ki zaroorat nahi — Credentials page se manage karo, wahi recommended tareeka hai.
+
+---
+
+## 6. Common Problems (Troubleshooting)
+
+| Problem | Fix |
+|---|---|
+| `Unsupported engine` / Node version error | Node.js 24+ install karo |
+| better-sqlite3 build fail (Windows) | `npm install --global windows-build-tools` ya VS Build Tools (C++ workload) |
+| Port 3000 busy | `npm run dev -- -p 3001` |
+| Login nahi ho raha | `npm run admin:password` se password reset karo |
+| Dashboard khali/DB corrupt lage | `data/` folder delete karke `npm run db:push` — fresh DB ban jayega (data loss hoga, code nahi) |
+| AI generation skip ho raha hai | `.env` me `ZAI_API_KEY` daalo ya Ollama chalao |
+
+---
+
+## 7. Production Me Lena Ho To
+
+```env
+NODE_ENV=production
+AUTH_SECRET=<strong-random-48-bytes>
+DB_ENCRYPTION_KEY=<strong-random-32-bytes-hex>
+ADMIN_PASSWORD=<strong-apna-password>
+SESSION_TTL_HOURS=12
+```
+
+```bash
+npm run build
+npm run start
+npm run agent   # engine alag process me
+```
+
+Production me self-healing secrets **off** ho jaate hain — sab kuch explicitly set karna padta hai.
