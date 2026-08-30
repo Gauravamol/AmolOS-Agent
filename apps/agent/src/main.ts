@@ -45,6 +45,13 @@ if (recovered > 0) {
   console.log(`[agent] recovered ${recovered} stale task(s) from a previous run`);
 }
 
+// Autopilot: runs stranded RUNNING by a previous crash are honestly FAILED
+// (they stay resumable — enqueue idempotency skips completed stage work).
+const stranded = repos.autopilot.failStaleRunning("agent process restarted mid-run");
+if (stranded > 0) {
+  console.log(`[agent] marked ${stranded} stranded autopilot run(s) FAILED (resumable)`);
+}
+
 // Recurring health check every 5 minutes, idempotent per scheduled slot.
 const healthIdem = `health_check:${Math.floor(Date.now() / 300_000)}`;
 repos.tasks.enqueue({

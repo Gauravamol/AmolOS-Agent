@@ -72,6 +72,7 @@ import {
   AutonomyGovernor,
   loadAutonomyLevel,
   autonomyLevelName,
+  AutopilotConductor,
   aggregateAudienceInsight,
 } from "@amolos/operations";
 import {
@@ -3461,6 +3462,57 @@ export function createJobHandlers(deps: JobDeps = { llm: null }): Record<string,
         });
       }
       return { ok: true, platforms: [...platforms].length, updated };
+    },
+
+    /**
+     * autopilot_start (Phase 8): ONE CLICK end-to-end run. Spawns the
+     * AutopilotConductor as a background coroutine and returns immediately —
+     * the conductor enqueues the real pipeline jobs (same idempotency keys
+     * as the natural chain) and this worker stays free to execute them.
+     */
+    autopilot_start: async ({ repos, task, payload }): Promise<Record<string, unknown>> => {
+      const runId = String(payload.runId ?? "");
+      const resume = payload.resume === true;
+      if (!runId) {
+        throw toAppError(
+          new Error("autopilot_start requires payload.runId"),
+          "agent.jobs.autopilot_start",
+          task.correlationId,
+        );
+      }
+      const run = repos.autopilot.get(runId);
+      if (!run) {
+        throw toAppError(
+          new Error(`Autopilot run ${runId} not found`),
+          "agent.jobs.autopilot_start",
+          task.correlationId,
+        );
+      }
+      if (["RUNNING", "CANCEL_REQUESTED"].includes(run.status)) {
+        return { ok: true, skipped: true, reason: `run already ${run.status}` };
+      }
+      // Traceability: remember which task drove this run.
+      repos.autopilot.patch(runId, { taskId: task.id });
+      repos.events.emitEvent({
+        eventType: "AUTOPILOT_TASK_RECEIVED",
+        actor: "agent:autopilot_start",
+        correlationId: task.correlationId,
+        campaignId: run.campaignId,
+        payload: { runId, resume },
+      });
+      // Fire-and-forget coroutine: the scheduler must return to processing
+      // the stage tasks the conductor enqueues.
+      void AutopilotConductor.run({ repos, runId, resume }).catch((err: unknown) => {
+        const appErr = toAppError(err, "agent.autopilot", task.correlationId);
+        repos.autopilot.patch(runId, {
+          status: "FAILED",
+          error: appErr.message,
+          finishedAt: new Date().toISOString(),
+          currentStage: null,
+        });
+        repos.events.logError(appErr, "agent.autopilot", task.correlationId);
+      });
+      return { ok: true, runId, resume, spawned: true };
     },
   };
 }

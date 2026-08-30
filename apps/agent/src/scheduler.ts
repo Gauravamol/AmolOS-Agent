@@ -35,9 +35,25 @@ export class Scheduler {
     this.running = true;
     void this.tick();
     this.timer = setInterval(() => void this.tick(), tickIntervalMs);
+    // Autopilot heartbeat: a fresh timestamp every tick so the dashboard can
+    // tell whether an agent worker is actually executing jobs (agent online).
+    this.heartbeat();
     // The agent is a persistent worker by design (spec §33): the tick timer
     // keeps the process alive unless a caller opts out (e.g. short-lived runs).
     if (options.keepAlive === false) this.timer.unref?.();
+  }
+
+  /** Write the liveness heartbeat setting (throttled to ~5s). */
+  private lastHeartbeat = 0;
+  private heartbeat(): void {
+    const now = Date.now();
+    if (now - this.lastHeartbeat < 5_000) return;
+    this.lastHeartbeat = now;
+    try {
+      this.repos.settings.set("agent.heartbeat", new Date().toISOString(), this.workerId);
+    } catch {
+      // Heartbeat is best-effort — never break the worker loop over it.
+    }
   }
 
   stop(): void {
@@ -47,6 +63,7 @@ export class Scheduler {
 
   /** One scheduler pass: claim one due task and execute it to completion. */
   async tick(): Promise<{ claimed: number; executed: number }> {
+    this.heartbeat();
     let claimed = 0;
     let executed = 0;
     for (let i = 0; i < 10; i++) {

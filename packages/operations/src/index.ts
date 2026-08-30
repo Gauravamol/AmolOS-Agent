@@ -148,3 +148,14 @@ export {
   type AudienceInsightResult,
   type SnapshotMetric,
 } from "./audience-insights.js";
+
+// Autopilot conductor (Phase 8): one-click end-to-end runs
+export {
+  AUTOPILOT_STAGES,
+  AutopilotConductor,
+  type AutopilotStageKey,
+  type AutopilotStageStatus,
+  type AutopilotStageRecord,
+  type AutopilotContext,
+  type AutopilotRunResult,
+} from "./autopilot.js";

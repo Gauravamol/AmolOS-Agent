@@ -5,6 +5,15 @@ export { createStateMachineStore } from "./state-machine-store.js";
 export { TaskRepository, type TaskRow, type NewTask } from "./task-repo.js";
 export { ObservabilityRepo } from "./observability.js";
 export { UserRepo, OAuthConnectionRepo, type UserRow } from "./users.js";
+export {
+  AutopilotRepo,
+  AUTOPILOT_RUN_STATES,
+  AUTOPILOT_LESSON_CATEGORIES,
+  type AutopilotRunRow,
+  type AutopilotRunState,
+  type AutopilotLessonRow,
+  type AutopilotLessonCategory,
+} from "./autopilot.js";
 export { CampaignRepository, type CampaignRow, type NewCampaignInput } from "./campaigns.js";
 export {
   IntelligenceRepo,
@@ -106,6 +115,7 @@ import { PlatformPostRepo, AnalyticsRepo } from "./publishing.js";
 import { CampaignTaskRepo, ToolchainPlanRepo, HumanCheckpointRepo, MonetizationRepo, EmailClassificationRepo } from "./operations.js";
 import { CampaignSubmissionRepo, SubmissionProofRepo, RejectionAnalysisRepo, CampaignRewardRepo, CampaignCompletionRepo, CampaignPostmortemRepo, SourceReliabilityRepo, NotificationRepo } from "./submission.js";
 import { CredentialRepo } from "./credentials.js";
+import { AutopilotRepo } from "./autopilot.js";
 import { StateMachineService } from "@amolos/core";
 import { createStateMachineStore } from "./state-machine-store.js";
 
@@ -143,6 +153,7 @@ export interface Repos {
   sourceReliability: SourceReliabilityRepo;
   notifications: NotificationRepo;
   credentials: CredentialRepo;
+  autopilot: AutopilotRepo;
 }
 
 export function createRepos(handle: DbHandle): Repos {
@@ -182,5 +193,6 @@ export function createRepos(handle: DbHandle): Repos {
     sourceReliability: new SourceReliabilityRepo(handle.db),
     notifications: new NotificationRepo(handle.db),
     credentials: new CredentialRepo(handle.db),
+    autopilot: new AutopilotRepo(handle.db),
   };
 }

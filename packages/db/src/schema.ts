@@ -1059,3 +1059,63 @@ export const platformCredentialEvents = sqliteTable(
   },
   (t) => [index("platform_credential_event_cred_idx").on(t.credentialId, t.createdAt)],
 );
+
+/**
+ * Autopilot (Phase 8): one-click end-to-end runs. Each run walks the fixed
+ * stage machine SELECT → JOIN → REQUIREMENTS → PLAN → GENERATE → VERIFY →
+ * PUBLISH → SUBMIT → LEARN, reusing the real job pipeline (never faking a
+ * stage). Stage-by-stage progress is persisted so the dashboard can render
+ * live progress and runs can resume after human action / failure.
+ */
+export const autopilotRuns = sqliteTable(
+  "autopilot_runs",
+  {
+    id: text("id").primaryKey(),
+    /** PENDING | RUNNING | CANCEL_REQUESTED | AWAITING_HUMAN | COMPLETED | FAILED | CANCELLED */
+    status: text("status").notNull(),
+    /** operator:<username> | system:<job> */
+    trigger: text("trigger").notNull(),
+    correlationId: text("correlation_id").notNull(),
+    campaignId: text("campaign_id"),
+    /** Stage key currently executing (null when finished). */
+    currentStage: text("current_stage"),
+    /** JSON array of AutopilotStageRecord (key/label/status/note/timestamps/taskId). */
+    stages: text("stages").notNull().default("[]"),
+    /** JSON context carried across stages + resume: {campaignId, assetId, platform, nextStage}. */
+    context: text("context").notNull().default("{}"),
+    /** Honest rule-based summary of the whole run. */
+    summary: text("summary"),
+    error: text("error"),
+    /** The agent_tasks row that spawned/continued this run (traceability). */
+    taskId: text("task_id"),
+    startedAt: text("started_at"),
+    finishedAt: text("finished_at"),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (t) => [index("autopilot_run_created_idx").on(t.createdAt)],
+);
+
+/**
+ * Append-only autopilot lessons: what went wrong and what the agent will do
+ * differently. Consulted by future runs (e.g. campaign sources that ended in
+ * submission failure are deprioritized) — the "learn from mistakes" memory.
+ */
+export const autopilotLessons = sqliteTable(
+  "autopilot_lessons",
+  {
+    id: text("id").primaryKey(),
+    runId: text("run_id"), // no FK — lessons survive run deletion
+    /** CAMPAIGN_SELECTION | JOIN | REQUIREMENTS | CONTENT | PUBLISHING | SUBMISSION | OPERATIONS */
+    category: text("category").notNull(),
+    /** Human-readable takeaway (never secrets). */
+    lesson: text("lesson").notNull(),
+    /** JSON failure context (stage, reason, statuses). */
+    detail: text("detail"),
+    /** Campaign source URL this lesson applies to (selection deprioritization). */
+    sourceUrl: text("source_url"),
+    timesApplied: integer("times_applied").notNull().default(0),
+    createdAt: text("created_at").notNull(),
+  },
+  (t) => [index("autopilot_lesson_category_idx").on(t.category, t.createdAt)],
+);

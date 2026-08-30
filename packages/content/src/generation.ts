@@ -1,5 +1,18 @@
 import type { ImageProvider, VideoProvider } from "./generation-types.js";
 
+const RETRY_BACKOFF_MS = [5_000, 20_000, 60_000];
+
+/** Backoff before the next generation attempt. External generation APIs
+ * rate-limit (429) aggressively; immediate retries burn the whole budget in
+ * seconds. A bounded, honest backoff gives transient limits time to clear —
+ * it never turns a hard failure into a fake success. */
+function retryDelayMs(attempt: number, lastError: string | null): number {
+  const rateLimited = /429|too many requests|rate.?limit/i.test(lastError ?? "");
+  return rateLimited ? (RETRY_BACKOFF_MS[Math.min(attempt - 1, RETRY_BACKOFF_MS.length - 1)] ?? 60_000) : 1_000;
+}
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
 
 /**
  * Content generation workflow (§19–§20, §26).
@@ -90,6 +103,9 @@ export class ContentGenerationWorkflow {
           success: false,
           error: err instanceof Error ? err.message : String(err),
         });
+        if (attempt < this.maxRetries) {
+          await sleep(retryDelayMs(attempt, attempts[attempts.length - 1]?.error ?? null));
+        }
       }
     }
     return {
@@ -153,6 +169,9 @@ export class ContentGenerationWorkflow {
           success: false,
           error: err instanceof Error ? err.message : String(err),
         });
+        if (attempt < this.maxRetries) {
+          await sleep(retryDelayMs(attempt, attempts[attempts.length - 1]?.error ?? null));
+        }
       }
     }
     return {

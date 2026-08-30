@@ -6,6 +6,7 @@ import LogoutButton from "./logout-button";
 
 const NAV = [
   ["/dashboard", "Dashboard"],
+  ["/autopilot", "Autopilot ▶"],
   ["/campaigns", "Campaigns"],
   ["/content", "Content"],
   ["/submissions", "Submissions"],

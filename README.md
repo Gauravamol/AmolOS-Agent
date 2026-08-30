@@ -144,7 +144,31 @@ Ye login se alag hain — **dashboard → Credentials page** use karo (`http://l
 
 ---
 
-## 5. Optional Configuration (`.env`)
+## 5. Autopilot — One Click, Full Pipeline 🚀
+
+Dashboard ke **Autopilot** page par jao aur **▶ RUN** dabao. Agent khud ye sab karega (best available campaign par):
+
+1. **Select** — best CANDIDATE campaign chunta hai (score + past lessons ke saath)
+2. **Join** — AutonomyGovernor rules ke hisaab se join (level 4 + trust/total floors clear hone par automatic)
+3. **Requirements** — requirement doc/rules compile + research
+4. **Plan** — LLM se content strategy (video prompt ke saath)
+5. **Generate** — real Z.AI se video create
+6. **Verify** — self-inspection (technical + vision + audio, PASS chahiye)
+7. **Publish** — tumhare account par YouTube API se upload (Credentials page ka token use hota hai)
+8. **Submit** — video link + proof evidence ka complete submission package
+9. **Learn** — galtiyon se lessons; agli run me wahi source/campaign deprioritize hota hai
+
+**Important (honesty):**
+- **Autonomy level 4** (Settings me) chahiye full-auto ke liye — warna join/publish par manzuri maangega
+- **YouTube credential** Credentials page par add karo (upload ke liye)
+- **Whop submission** — Whop ka koi official public submission API nahi hai, is liye agent complete package + video link ready karta hai aur aakhri submit tumhe karna padta hai (agent fake success kabhi nahi dikhaata)
+- Koi stage par dikkat aaye (rate limit, credential missing) → run **pause** hota hai exact instructions ke saath → problem fix karke **Resume** dabao — completed stages dobara nahi honge
+
+Agent worker **ONLINE** hona chahiye (`npm run agent` — page par status dikhta hai).
+
+---
+
+## 6. Optional Configuration (`.env`)
 
 | Variable | Kya karta hai | Default |
 |---|---|---|
@@ -158,7 +182,7 @@ Platform credentials (OAuth tokens, API keys, SMTP) `.env` me daalne ki zaroorat
 
 ---
 
-## 6. Common Problems (Troubleshooting)
+## 7. Common Problems (Troubleshooting)
 
 | Problem | Fix |
 |---|---|
@@ -171,7 +195,7 @@ Platform credentials (OAuth tokens, API keys, SMTP) `.env` me daalne ki zaroorat
 
 ---
 
-## 7. Production Me Lena Ho To
+## 8. Production Me Lena Ho To
 
 ```env
 NODE_ENV=production
