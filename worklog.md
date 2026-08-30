@@ -210,3 +210,18 @@ Stage Summary:
 - Honest statuses enforced: VERIFIED only after the platform's own endpoint accepted the credential; replaced secrets reset to UNVERIFIED; real 401/403 marks INVALID and notifies; unsupported verifications never fake success.
 - Sandbox resilience: .env wipes and fresh/empty databases now self-heal (env secrets regenerate into .env.runtime; schema + admin seed auto-provision) for the agent AND the dashboard.
 - Still honest: no real YouTube/Instagram/Whop tokens exist in this environment (fake-token verifications correctly fail against the real endpoints); Whop submission remains UNSUPPORTED (no public endpoint).
+---
+Task ID: 9
+Agent: main (Super Z)
+Task: Local setup guide (user asked how to run on their own computer + username/password behavior) + admin credential change CLI.
+
+Work Log:
+- Gap found: login verifies against the DB scrypt hash seeded on FIRST boot; no path existed to change admin username/password later (changing .env ADMIN_PASSWORD after seeding has no effect).
+- UserRepo (packages/db/src/users.ts): listAll, updatePassword (scrypt hash replace), updateUsername (uniquity-checked, no-op safe), checkPassword (verify helper).
+- scripts/admin-password.ts CLI + npm run admin:password: change/reset admin login ANYTIME, old password NOT required (doubles as forgotten-password recovery), flags --user/--set-username/--password + interactive fallback, audit-logged (auth.admin_password_changed / auth.admin_username_changed, never the value), built-in smoke check that the new hash verifies.
+- LIVE-TESTED on a copy of the real DB: admin→amol rename + password change → old password rejected, new verifies (scrypt confirmed), audit rows written.
+- README.md: complete Hinglish local setup guide — requirements (Node 24+, optional ffmpeg/git), code transfer, .env-before-first-start for own admin creds, npm install → db:push (optional, self-healing) → npm run agent + npm run dev (two terminals) → localhost:3000, 24h session (SESSION_TTL_HOURS), password change via CLI, platform creds via /credentials vault (instant pickup, no restart), optional env (ZAI_API_KEY/Ollama), troubleshooting, production notes.
+- Tests: tests/admin-password.test.ts (5) — password change old/new verify, rename + taken-name rejection, same-name no-op, hash format, audit-without-secret. Full suite 369/369 (23 files); typecheck + lint 0 errors; dev server unaffected (HTTP 200). Commit 979a834.
+
+Stage Summary:
+- User's question answered end-to-end: setup steps are in README.md; login is once per 24h (cookie), default admin/AmolAdmin!2026 only if no .env was set before first boot, and admin username/password can now be changed/reset anytime with one command — no old password needed.
