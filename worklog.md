@@ -246,3 +246,22 @@ Stage Summary:
 - One click now drives the entire real pipeline with live progress; every pause is honest and actionable; resume never redoes completed stages and (after the stale-task fix) genuinely re-runs fixed blockers.
 - The agent demonstrably learns: failed sources are deprioritized on the next SELECT (timesApplied observable), and campaign-level learning (source reliability→trust) continues in the background.
 - Honest limits: Whop has no public campaign-discovery or submission API (operator adds campaigns; final submission is manual-assisted with a complete package); Z.AI video quota was exhausted in this sandbox at demo time (system retried with backoff, paused honestly, recorded a lesson); YouTube upload needs a real vault credential.
+
+---
+Task ID: 11
+Agent: main (Super Z)
+Task: Fix Windows local startup — user hit two real errors on PowerShell (D:\AmolOS\AmolOS1): `npm run dev` failed with "'tee' is not recognized" (Unix-only pipe in the dev script) and `npm start` failed with "AUTH_SECRET: Required; DB_ENCRYPTION_KEY: Required; ADMIN_PASSWORD: Required" (production fail-fast, no .env on a fresh copy).
+
+Work Log:
+- INSPECT: root scripts were Unix-only (`dev` used `| tee ../../dev.log`; `build` used `NEXT_DIST_DIR=... npm run ...` env-prefix — neither exists on Windows). Found a latent split-brain bug: with NO root .env at all, loadDotEnvFile found nothing, so ensureRuntimeSecrets wrote .env.runtime next to EACH process's own cwd → dashboard (apps/dashboard) and agent (repo root) would use different secrets + different relative DATABASE_PATH = two databases, two encryption keys.
+- Fix 1 — scripts/dev-server.mjs (new, plain Node): spawns the REAL Next CLI (node node_modules/next/dist/bin/next) — no shell, no .cmd wrapper, no quoting; tee's child stdout+stderr to console AND dev.log (same as old `tee`, truncated per start); FORCE_COLOR when parent is a TTY; SIGINT/SIGTERM forwarded; args passthrough (`npm run dev -- -p 3001`); build/start inherit stdio. package.json: dev = "node scripts/dev-server.mjs".
+- Fix 2 — next.config.ts: distDir now defaults from NODE_ENV (build/start → .next-prod, dev → .next) with NEXT_DIST_DIR still overriding; build script = "npm run build -w apps/dashboard" (env-prefix removed) — cross-platform.
+- Fix 3 — scripts/setup.mjs + npm run setup: one command creates .env with REAL random secrets (48B-hex AUTH_SECRET, 32B-hex DB_ENCRYPTION_KEY) + strong random admin password (Amol-<hex>!2026), ADOPTS existing .env.runtime values (data continuity), never touches an existing .env, warns on Node <24, prints login + next steps in Hinglish. Verified: fresh-clone sim (full generation), adopt case, already-exists case.
+- Fix 4 — packages/config loadDotEnvFile: repo-root detection via npm-workspaces marker (package.json with workspaces). Closest .env still wins (behavior preserved); with no .env, the repo root is the root → .env.runtime shared by dashboard+agent, relative DATABASE_PATH resolves identically from any workspace; walk stops at the repo boundary. 4 new regression tests in tests/config-env.test.ts (nested-cwd runtime loading, no-split-brain write location, same-secrets/same-DB-path from both cwds, closest-.env priority).
+- README: Windows/cross-platform note, `npm run setup` as recommended Step 2, troubleshooting rows for the exact two errors the user hit, production section simplified; new .env.example (gitignore already allow-lists it).
+- Gates: 382/382 tests (25 files), typecheck 0 errors, lint 0 errors (23 pre-existing warnings unchanged; changed files lint clean), `npm run build` → .next-prod (dev .next untouched), LIVE smokes: dev wrapper on :3100 (HTTP 307, dev.log written), `npm run dev -- -p 3100` passthrough (HTTP 307), production `next start` on :3100 (HTTP 307 — user's exact npm start error path now boots with a valid .env), platform dev server on :3000 unaffected throughout.
+
+Stage Summary:
+- Windows (PowerShell/cmd) local startup fully fixed: npm install → npm run setup → npm run dev + npm run agent works with zero manual file editing; npm run build && npm start also works cross-platform after setup.
+- The no-.env split-brain (two DBs/two encryption keys between dashboard and agent processes) is closed by workspaces-marker root detection.
+- User action needed on their machine: pull/copy the NEW code (old copy has the Unix scripts), then npm install, npm run setup (credentials printed), npm run dev + npm run agent.

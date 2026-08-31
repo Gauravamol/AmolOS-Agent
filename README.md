@@ -39,6 +39,8 @@ Do tarike hain:
 
 ## 3. Setup — Step by Step
 
+> 💡 **Windows / Mac / Linux — sab scripts ab cross-platform hain.** Purane version me `npm run dev` Unix-only `tee` command use karta tha (Windows par error: `'tee' is not recognized`). Latest code me ye fix ho chuka hai — naya code apne computer par le lo (Section 2), phir niche ke steps follow karo.
+
 Project root folder ke andar (jahan `package.json` hai) ye commands chalao:
 
 ### Step 1 — Dependencies install karo
@@ -47,9 +49,18 @@ Project root folder ke andar (jahan `package.json` hai) ye commands chalao:
 npm install
 ```
 
-### Step 2 — Apna username/password set karo (RECOMMENDED, sirf pehli baar)
+### Step 2 — Ek command setup (RECOMMENDED)
 
-Project root me `.env` naam ki file banao aur apna login likh do — **BEFORE first start**:
+```bash
+npm run setup
+```
+
+Ye `.env` file bana degi **asli random secrets** ke saath (AUTH_SECRET, DB_ENCRYPTION_KEY) + ek **strong random admin password** — jo screen par print ho jayega. Bas wahi username/password se login karna.
+
+- Agar `.env` pehle se hai → kuch nahi chhedta, sirf bata deta hai
+- Purani values (.env.runtime wali) ho → wahi adopt karta hai, data safe rehta hai
+
+**Manual tareeka** (agar khud likhna ho): project root me `.env` naam ki file banao — **BEFORE first start**:
 
 ```env
 ADMIN_USERNAME=amol
@@ -57,7 +68,7 @@ ADMIN_PASSWORD=TumharaApnaStrong!Password
 ```
 
 > Ye sirf **pehli baar** database banne par use hota hai — tab ye credentials seed ho jaate hain.
-> Agar tum `.env` nahi banate, to dev default `admin` / `AmolAdmin!2026` se admin ban jata hai — baad me ek command se change kar sakte ho (Section 4 dekho).
+> Na `.env` banao na `npm run setup` chalao — tab dev default `admin` / `AmolAdmin!2026` se admin ban jata hai (self-healing) — baad me ek command se change kar sakte ho (Section 4 dekho).
 
 Baaki secrets (`AUTH_SECRET`, `DB_ENCRYPTION_KEY`) ki zaroorat nahi likhni — agar missing hain to system khud generate karke `.env.runtime` (gitignored) me save kar leta hai. Chaaho to apne bhi de sakte ho:
 
@@ -186,6 +197,9 @@ Platform credentials (OAuth tokens, API keys, SMTP) `.env` me daalne ki zaroorat
 
 | Problem | Fix |
 |---|---|
+| `'tee' is not recognized` (`npm run dev` par) | Purana code hai — latest code lo (ye fix ho chuka hai; ab `node scripts/dev-server.mjs` chalta hai jo Windows par bhi kaam karta hai) |
+| `npm start` → `AUTH_SECRET: Required; DB_ENCRYPTION_KEY: Required; ADMIN_PASSWORD: Required` | Ye **production mode ka fail-fast** hai (self-healing sirf dev me hoti hai). Local par `npm run dev` use karo; production chahiye to pehle `npm run setup` chalao (`.env` ban jayegi), phir `npm run build && npm start` |
+| `npm start` → "production build nahi mila" | Pehle `npm run build` chalao — build `.next-prod` me banta hai, dev server ka `.next` alag rehta hai |
 | `Unsupported engine` / Node version error | Node.js 24+ install karo |
 | better-sqlite3 build fail (Windows) | `npm install --global windows-build-tools` ya VS Build Tools (C++ workload) |
 | Port 3000 busy | `npm run dev -- -p 3001` |
@@ -197,18 +211,16 @@ Platform credentials (OAuth tokens, API keys, SMTP) `.env` me daalne ki zaroorat
 
 ## 8. Production Me Lena Ho To
 
-```env
-NODE_ENV=production
-AUTH_SECRET=<strong-random-48-bytes>
-DB_ENCRYPTION_KEY=<strong-random-32-bytes-hex>
-ADMIN_PASSWORD=<strong-apna-password>
-SESSION_TTL_HOURS=12
-```
-
 ```bash
+npm run setup     # .env bana degi (agar nahi hai) — secrets + admin password
 npm run build
 npm run start
-npm run agent   # engine alag process me
+npm run agent     # engine alag process me
 ```
 
-Production me self-healing secrets **off** ho jaate hain — sab kuch explicitly set karna padta hai.
+Production me self-healing secrets **off** ho jaate hain — sab kuch explicitly set karna padta hai (isliye `npm run setup` ya apni `.env` zaroori hai). Chaaho to `.env` me ye bhi tune kar sakte ho:
+
+```env
+NODE_ENV=production
+SESSION_TTL_HOURS=12
+```

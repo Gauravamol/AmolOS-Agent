@@ -11,9 +11,10 @@
     "node": ">=24"
   },
   "scripts": {
-    "dev": "cd apps/dashboard && next dev -p 3000 2>&1 | tee ../../dev.log",
-    "build": "NEXT_DIST_DIR=.next-prod npm run build -w apps/dashboard",
+    "dev": "node scripts/dev-server.mjs",
+    "build": "npm run build -w apps/dashboard",
     "start": "npm run start -w apps/dashboard",
+    "setup": "node scripts/setup.mjs",
     "test": "vitest run",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "lint": "eslint packages apps/agent apps/dashboard/src scripts tests",

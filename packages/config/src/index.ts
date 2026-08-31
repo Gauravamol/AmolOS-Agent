@@ -58,6 +58,37 @@ function parseEnvFile(path: string, apply: (key: string, value: string) => void)
   }
 }
 
+/** Cached workspace-root detection (package.json with a workspaces field). */
+const workspaceRootCache = new Map<string, boolean>();
+
+/** True when dir looks like the monorepo root (npm workspaces marker). */
+function isWorkspaceRoot(dir: string): boolean {
+  const cached = workspaceRootCache.get(dir);
+  if (cached !== undefined) return cached;
+  let result = false;
+  try {
+    const pkg = JSON.parse(readFileSync(join(dir, "package.json"), "utf8")) as {
+      workspaces?: unknown;
+    };
+    result =
+      Array.isArray(pkg.workspaces) ||
+      (typeof pkg.workspaces === "object" && pkg.workspaces !== null);
+  } catch {
+    result = false;
+  }
+  workspaceRootCache.set(dir, result);
+  return result;
+}
+
+/** Merge .env.runtime values (fill-only) from the given root directory. */
+function mergeRuntimeEnvFile(root: string): void {
+  const runtimeFile = join(root, RUNTIME_ENV_FILE);
+  if (!existsSync(runtimeFile)) return;
+  parseEnvFile(runtimeFile, (key, value) => {
+    if (process.env[key] === undefined) process.env[key] = value;
+  });
+}
+
 /**
  * Load the first `.env` file found walking up from cwd (or the module's own
  * repository root) without overriding variables already present in the real
@@ -65,37 +96,59 @@ function parseEnvFile(path: string, apply: (key: string, value: string) => void)
  * and tests all share one configuration source. Explicitly exported vars
  * always win over file values.
  *
- * After `.env`, the sibling `.env.runtime` file (if present) is merged the
- * same way — that file is written by ensureRuntimeSecrets() and holds the
- * generated secrets that keep the system bootable after a platform `.env`
- * wipe. Real environment variables always win over both files.
+ * Root detection (why a plain walk-up is not enough):
+ * - The closest `.env` still wins and stops the search immediately.
+ * - With NO `.env` anywhere (a fresh clone on a local machine — exactly the
+ *   Windows local-setup case), the walk previously found nothing, so
+ *   ensureRuntimeSecrets() wrote `.env.runtime` next to each process's OWN
+ *   cwd. The dashboard (cwd apps/dashboard) and the agent (cwd repo root)
+ *   then generated DIFFERENT secrets and DIFFERENT relative database paths —
+ *   a split-brain: two databases, two encryption keys. We therefore also
+ *   detect the repository root via the npm-workspaces marker in package.json
+ *   and use it as the root when no `.env` exists, so `.env.runtime` is shared
+ *   and relative DATABASE_PATH values resolve identically from any workspace.
+ * - The walk stops at the repository boundary; a stray `.env` above the repo
+ *   is never picked up.
+ *
+ * After the root is resolved, the sibling `.env.runtime` file (if present) is
+ * merged the same way — that file is written by ensureRuntimeSecrets() and
+ * holds the generated secrets that keep the system bootable after a platform
+ * `.env` wipe. Real environment variables always win over both files.
  */
 export function loadDotEnvFile(explicitPath?: string): void {
-  const candidates: string[] = [];
-  if (explicitPath) candidates.push(resolve(explicitPath));
-  // Walk up from cwd looking for the repository-root .env
+  const apply = (key: string, value: string): void => {
+    if (process.env[key] === undefined) process.env[key] = value;
+  };
+  if (explicitPath) {
+    const path = resolve(explicitPath);
+    if (!existsSync(path)) return;
+    parseEnvFile(path, apply);
+    dotenvRoot = dirname(path);
+    mergeRuntimeEnvFile(dotenvRoot);
+    return;
+  }
+  // Walk up from cwd: closest .env wins; otherwise stop at the repo root.
   let dir = process.cwd();
-  for (let i = 0; i < 8; i++) {
-    candidates.push(join(dir, ".env"));
+  let envDir: string | undefined;
+  let repoRoot: string | undefined;
+  for (let i = 0; i < 10; i++) {
+    if (existsSync(join(dir, ".env"))) {
+      envDir = dir;
+      break;
+    }
+    if (repoRoot === undefined && isWorkspaceRoot(dir)) repoRoot = dir;
+    if (repoRoot !== undefined) break;
     const parent = dirname(dir);
     if (parent === dir) break;
     dir = parent;
   }
-  for (const candidate of candidates) {
-    if (!existsSync(candidate)) continue;
-    parseEnvFile(candidate, (key, value) => {
-      if (process.env[key] === undefined) process.env[key] = value;
-    });
-    dotenvRoot = dirname(candidate);
-    // Merge the self-healing runtime secrets file from the same root.
-    const runtimeFile = join(dotenvRoot, RUNTIME_ENV_FILE);
-    if (existsSync(runtimeFile)) {
-      parseEnvFile(runtimeFile, (key, value) => {
-        if (process.env[key] === undefined) process.env[key] = value;
-      });
-    }
-    return;
+  const root = envDir ?? repoRoot;
+  if (!root) return;
+  if (envDir !== undefined) {
+    parseEnvFile(join(root, ".env"), apply);
   }
+  dotenvRoot = root;
+  mergeRuntimeEnvFile(root);
 }
 
 /**

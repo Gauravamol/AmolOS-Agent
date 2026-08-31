@@ -8,9 +8,15 @@ const nextConfig: NextConfig = {
   // Production verification builds can run while the dev server is live.
   // Without a separate distDir, `next build` overwrites the dev server's
   // .next chunks and the running server starts failing with
-  // "Cannot find module './NNN.js'" from webpack-runtime.js. Builds that
-  // set NEXT_DIST_DIR write elsewhere and never corrupt the dev runtime.
-  distDir: process.env.NEXT_DIST_DIR ?? ".next",
+  // "Cannot find module './NNN.js'" from webpack-runtime.js.
+  // distDir defaults from NODE_ENV (build/start are production → .next-prod;
+  // dev → .next) and NEXT_DIST_DIR still overrides. Defaulting here — instead
+  // of an env-prefix in the npm script (`NEXT_DIST_DIR=... npm run build`) —
+  // keeps the scripts cross-platform: that prefix syntax does not exist in
+  // Windows cmd/PowerShell.
+  distDir:
+    process.env.NEXT_DIST_DIR ??
+    (process.env.NODE_ENV === "production" ? ".next-prod" : ".next"),
   transpilePackages: [
     "@amolos/config",
     "@amolos/intelligence",
