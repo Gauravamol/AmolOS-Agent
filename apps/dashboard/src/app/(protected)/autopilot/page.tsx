@@ -28,6 +28,8 @@ export default async function AutopilotPage() {
   const publishCredential = vault
     ? vault.list().find((c) => c.platform === "youtube" && c.enabled) ?? null
     : null;
+  const whopSession = repos.browserSessions.get("whop");
+  const whopSessionOk = whopSession?.status === "LOGGED_IN";
 
   let stages: AutopilotStageRecord[] = [];
   let context: AutopilotContext = {};
@@ -71,6 +73,15 @@ export default async function AutopilotPage() {
               {publishCredential ? "configured" : "missing"}
             </span>
             {!publishCredential && <span className="muted"> — add on the Credentials page</span>}
+          </span>
+          <span>
+            Whop login: {""}
+            <span className={`badge ${whopSessionOk ? "ok" : whopSession ? "warn" : "warn"}`}>
+              {whopSessionOk ? "signed in" : whopSession ? whopSession.status.replace(/_/g, " ").toLowerCase() : "not set up"}
+            </span>
+            {!whopSessionOk && (
+              <span className="muted"> — Accounts page: Whop email+password → Test login (browser joins need it)</span>
+            )}
           </span>
           <span>
             Autonomy: <span className={`badge ${autonomyLevel >= 4 ? "ok" : "warn"}`}>Level {autonomyLevel}</span>

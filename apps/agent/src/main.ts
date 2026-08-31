@@ -1,6 +1,7 @@
-import { openDatabase, createRepos, ensureDatabase } from "@amolos/db";
+import { openDatabase, createRepos, ensureDatabase, SETTING_KEYS } from "@amolos/db";
 import { loadEnv, credentialStatus } from "@amolos/config";
 import { createLlmRegistry, MediaProviderRegistry, ZaiVisionAnalyzer } from "@amolos/integrations";
+import { probeChromiumInstalled } from "@amolos/browser";
 import { Scheduler } from "./scheduler.js";
 import { createJobHandlers } from "./jobs.js";
 import { redactString } from "@amolos/security";
@@ -131,6 +132,23 @@ try {
   console.log("[agent] vision analyzer: unavailable");
 }
 
+// Phase 10: honest startup status of the browser automation layer (the
+// operator's own platform logins). A missing browser is reported with the
+// exact fix — never faked.
+if (repos.settings.get(SETTING_KEYS.browserEnabled) !== "false") {
+  probeChromiumInstalled()
+    .then((ok) => {
+      console.log(
+        ok
+          ? "[agent] browser layer: ready (Playwright + Chromium) — platform logins, Whop discovery/join/submit active"
+          : "[agent] browser layer: UNAVAILABLE — run `npm run browser:install` (downloads Chromium) to enable platform logins and Whop browser flows",
+      );
+    })
+    .catch(() => console.log("[agent] browser layer: unavailable"));
+} else {
+  console.log("[agent] browser layer: disabled (browser.enabled=false)");
+}
+
 async function scheduleRecurring(): Promise<void> {
   setInterval(() => {
     const idem = `health_check:${Math.floor(Date.now() / 300_000)}`;
@@ -217,6 +235,23 @@ async function scheduleRecurring(): Promise<void> {
       correlationId: `loop-${idem}`,
       idempotencyKey: idem,
       payload: {},
+    });
+  }, 60_000).unref?.();
+
+  // Phase 10: keep the operator's platform logins alive — a real browser
+  // login check per connected platform (persistent profiles make ONE
+  // successful login — including one manual challenge solve — keep working).
+  // Idempotent per interval slot; the handler skips honestly when the
+  // browser layer is disabled or no credential exists.
+  setInterval(() => {
+    const intervalMin = Math.max(10, repos.settings.getNumber(SETTING_KEYS.browserLoginInterval) ?? 30);
+    const slot = Math.floor(Date.now() / (intervalMin * 60_000));
+    const idem = `browser_login:slot:${slot}`;
+    repos.tasks.enqueue({
+      jobType: "browser_login",
+      correlationId: `browser-login-${idem}`,
+      idempotencyKey: idem,
+      payload: { all: true },
     });
   }, 60_000).unref?.();
 }

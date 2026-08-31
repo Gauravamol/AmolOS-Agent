@@ -130,6 +130,15 @@ const DEFAULT_TIMEOUTS: Record<AutopilotStageKey, number> = {
 const TERMINAL_TASK_STATES = ["SUCCEEDED", "FAILED", "CANCELLED"];
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+/** Hostname of a URL ("" when unparseable) — used for browser-eligibility. */
+function safeHost(url: string): string {
+  try {
+    return new URL(url).hostname.toLowerCase();
+  } catch {
+    return "";
+  }
+}
+
 /** Parse a task result JSON payload (markSucceeded stores a JSON string). */
 function taskResult(task: TaskRow): Record<string, unknown> {
   if (!task.result) return {};
@@ -554,8 +563,16 @@ export class AutopilotConductor {
     };
   }
 
-  /** JOIN: autonomy-governed join (CANDIDATE → APPROVED → JOINING → ACTIVE). */
-  private stageJoin(): { kind: "DONE"; note: string } | { kind: "SKIPPED"; note: string } | { kind: "AWAITING_HUMAN"; note: string; resumeFrom: "JOIN" } | { kind: "FAILED"; note: string } {
+  /**
+   * JOIN: autonomy-governed join (CANDIDATE → APPROVED → JOINING → ACTIVE).
+   * Phase 10: for whop.com campaigns the join ALSO happens FOR REAL on the
+   * platform — a browser_join task drives the operator's logged-in Whop
+   * session (free checkouts only; paid ones stop for approval). Honest
+   * pauses when the login or a challenge is missing — never faked joins.
+   */
+  private async stageJoin(): Promise<
+    { kind: "DONE"; note: string } | { kind: "SKIPPED"; note: string } | { kind: "AWAITING_HUMAN"; note: string; resumeFrom: "JOIN" } | { kind: "FAILED"; note: string }
+  > {
     const campaign = this.repos.campaigns.getById(this.ctx.campaignId!);
     if (!campaign) return { kind: "FAILED", note: "Selected campaign disappeared." };
     if (["ACTIVE", "CONTENT_PLANNING", "CONTENT_CREATING"].includes(campaign.status)) {
@@ -573,21 +590,64 @@ export class AutopilotConductor {
       totalScore: score?.totalScore ?? null,
     });
     if (verdict.decision === "ALLOW") {
-      let joined = false;
+      // Step 1: the internal state walk up to JOINING.
       try {
-        for (const step of ["APPROVED", "JOINING", "ACTIVE"] as const) {
+        for (const step of ["APPROVED", "JOINING"] as const) {
           this.repos.stateMachine.transition(campaign.id, step, {
             actor: "agent:autopilot",
             reason: `Autopilot join (${autonomyLevelName(level)}): ${verdict.reason}`,
             correlationId: this.correlationId,
           });
         }
-        joined = this.repos.campaigns.getById(campaign.id)?.status === "ACTIVE";
       } catch {
-        joined = false;
+        return { kind: "FAILED", note: "State walk to JOINING failed — see campaign history for the blocking transition." };
       }
-      if (joined) {
-        return { kind: "DONE", note: `Joined campaign (level ${level}, ${autonomyLevelName(level)}): ${verdict.reason}` };
+
+      // Step 2 (Phase 10): the REAL join on whop.com with the operator's
+      // logged-in session. Non-Whop sources have no external join step —
+      // the internal record stands (honest note below).
+      const whopCampaign = campaign.sourceUrl
+        ? /(^|\.)whop\.com$/i.test(safeHost(campaign.sourceUrl))
+        : false;
+      let externalNote = "";
+      if (whopCampaign) {
+        const { task, result } = await this.runJob(
+          "JOIN",
+          "browser_join",
+          { campaignId: campaign.id },
+          `browser_join:${campaign.id}`,
+          Math.max(this.timeouts.JOIN, 180_000),
+        );
+        this.stageRecord("JOIN").taskId = task.id;
+        if (result.ok === true) {
+          externalNote = result.alreadyMember === true
+            ? ` Already a member on Whop (${String(result.reason).slice(0, 160)}).`
+            : ` Real join completed on Whop with your logged-in account (${String(result.reason).slice(0, 160)}).`;
+        } else {
+          // Honest pause: login missing / challenge / paid checkout / drift.
+          const code = String(result.code ?? "UNKNOWN");
+          return {
+            kind: "AWAITING_HUMAN",
+            note: `Whop join did not complete (${code}): ${String(result.reason ?? "unknown reason").slice(0, 320)} — fix the reported blocker (login window / credential / approval) and press Resume.`,
+            resumeFrom: "JOIN",
+          };
+        }
+      } else if (campaign.sourceUrl) {
+        externalNote = " External join is not automated for this source (only whop.com has a browser flow) — the internal join record stands.";
+      }
+
+      // Step 3: ACTIVE.
+      try {
+        this.repos.stateMachine.transition(campaign.id, "ACTIVE", {
+          actor: "agent:autopilot",
+          reason: `Autopilot join (${autonomyLevelName(level)}): ${verdict.reason}`,
+          correlationId: this.correlationId,
+        });
+      } catch {
+        return { kind: "FAILED", note: "State walk to ACTIVE failed — see campaign history for the blocking transition." };
+      }
+      if (this.repos.campaigns.getById(campaign.id)?.status === "ACTIVE") {
+        return { kind: "DONE", note: `Joined campaign (level ${level}, ${autonomyLevelName(level)}): ${verdict.reason}${externalNote}` };
       }
       return { kind: "FAILED", note: "State walk to ACTIVE failed — see campaign history for the blocking transition." };
     }

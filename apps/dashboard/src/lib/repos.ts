@@ -9,7 +9,7 @@ export function getRepos(): Repos {
   // Re-create when the cached singleton predates a schema/repo change (e.g.
   // hot reloads during development adding new repositories like credentials
   // or autopilot).
-  if (!globalForDb.__amolosRepos || !("discovery" in globalForDb.__amolosRepos)) {
+  if (!globalForDb.__amolosRepos || !("browserSessions" in globalForDb.__amolosRepos)) {
     const env = loadEnv();
     const handle = openDatabase(env.DATABASE_PATH);
     // Self-healing boot: if the sandbox was reset (fresh/empty database),

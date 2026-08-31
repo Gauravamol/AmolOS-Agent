@@ -1155,3 +1155,45 @@ export const discoverySources = sqliteTable(
   },
   (t) => [index("discovery_source_created_idx").on(t.createdAt)],
 );
+
+/**
+ * Browser login sessions (Phase 10): the agent's logged-in identity per
+ * platform, driven by the operator's own account credentials (email +
+ * password stored in the credential vault) through a REAL browser
+ * (Playwright, persistent profile per platform).
+ *
+ * Honesty model — status values are all REAL observations:
+ *   NEVER_LOGGED_IN   no login attempt yet (or credential removed)
+ *   LOGGED_IN         the platform's own UI shows the account signed in
+ *   NEEDS_HUMAN       the platform served a CAPTCHA / OTP / 2FA / identity
+ *                     challenge — the agent NEVER bypasses these; a human
+ *                     checkpoint is raised and the operator solves it ONCE
+ *                     (locally: `npm run login:whop` opens the same profile)
+ *   INVALID_CREDENTIALS the platform rejected the email/password pair
+ *   SELECTOR_DRIFT    the page changed shape; evidence + screenshot kept,
+ *                     the operator can complete the step once manually
+ *   BROWSER_UNAVAILABLE the Playwright browser layer is not installed
+ *                     (honest, with install instructions — never faked)
+ */
+export const browserSessions = sqliteTable(
+  "browser_sessions",
+  {
+    id: text("id").primaryKey(),
+    /** Platform key (whop, youtube, instagram, …) — one session per platform. */
+    platform: text("platform").notNull().unique(),
+    /** Persistent browser profile directory (relative to the repo data dir). */
+    profileDir: text("profile_dir").notNull(),
+    /** See the status enum above — always a real observed outcome. */
+    status: text("status").notNull().default("NEVER_LOGGED_IN"),
+    /** Human-readable evidence from the last check (never secrets). */
+    evidence: text("evidence"),
+    /** Path to the last evidence screenshot, when one was captured. */
+    screenshot: text("screenshot"),
+    /** Vault credential id backing this login attempt. */
+    credentialId: text("credential_id"),
+    lastCheckAt: text("last_check_at"),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (t) => [index("browser_session_updated_idx").on(t.updatedAt)],
+);

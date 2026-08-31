@@ -39,6 +39,7 @@ export type VerifyMode =
   | "discord_me" // GET /users/@me with a bot token
   | "telegram_me" // GET /bot<token>/getMe
   | "smtp" // real SMTP AUTH LOGIN handshake over TLS
+  | "browser_session" // verified by a REAL browser login (Accounts page → Test Login)
   | "none";
 
 export interface FieldSpec {

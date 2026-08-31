@@ -49,3 +49,10 @@ button:hover { opacity: 0.9; }
 form .field { margin-bottom: 12px; display: flex; flex-direction: column; gap: 4px; max-width: 480px; }
 form .field label { color: var(--muted); font-size: 13px; }
 .error { color: var(--err); }
+/* Shared utility classes used across pages (Accounts, Autopilot, Checkpoints…). */
+.card { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; }
+.note { color: var(--muted); font-size: 13px; line-height: 1.55; }
+.note.warn { color: var(--warn); }
+.note.err { color: var(--err); }
+button.muted { background: #2a3040; }
+code { background: #1f2330; border-radius: 4px; padding: 1px 5px; font-size: 12px; }

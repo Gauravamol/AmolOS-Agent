@@ -105,6 +105,15 @@ import {
   type RewardState,
 } from "@amolos/submission";
 import type { CampaignScoreResult } from "@amolos/intelligence";
+import {
+  PlaywrightDriver,
+  BrowserSessionManager,
+  BrowserPageRenderer,
+  BrowserWhopSubmissionProvider,
+  whopJoin,
+  type BrowserDriver,
+  type LoginCredential,
+} from "@amolos/browser";
 import { readFile } from "node:fs/promises";
 import {
   CredentialVault,
@@ -143,6 +152,12 @@ export interface JobDeps {
    * cipher + mocked fetch.
    */
   vaultFactory?: (repos: Repos) => CredentialVault | null;
+  /**
+   * Phase 10: real browser automation driver (persistent profiles, the
+   * operator's own logins). Defaults to the Playwright driver; tests inject
+   * a scripted driver.
+   */
+  browserDriver?: BrowserDriver;
 }
 
 /** Read decision thresholds from system_settings (validated, with defaults). */
@@ -344,11 +359,72 @@ export function createJobHandlers(deps: JobDeps = { llm: null }): Record<string,
   const proofEngine = new ProofEngine();
   const deadlineEngine = new DeadlineEngine();
   const completionEngine = new CampaignCompletionEngine();
-  /** Submission providers by platform. The Whop provider reports honest
-   * UNSUPPORTED (no public submission endpoint); the mock provider is
-   * clearly labeled MOCKED and only used when explicitly configured. */
+  /** Submission providers by platform. The Whop browser provider performs a
+   * REAL submission through the operator's logged-in session (READY only
+   * when the session is LOGGED_IN — otherwise the pipeline keeps the honest
+   * manual-assisted fallback); injected providers (tests: a clearly-labeled
+   * mock) always win. */
   const submissionProviders: Record<string, SubmissionProvider> =
     deps.submissionProviders ?? {};
+
+  // ---------------------------------------------------------------------
+  // Phase 10: the REAL browser automation layer (the operator's own logins).
+  // One driver per worker process; persistent per-platform profiles keep a
+  // single successful login (including one manual CAPTCHA/OTP solve) alive.
+  // ---------------------------------------------------------------------
+  const browserDriver: BrowserDriver = deps.browserDriver ?? new PlaywrightDriver({ headless: true });
+  /** The scheduler passes one Repos instance to every job; renderer probes
+   * read live session state through this reference (hot value per job). */
+  let browserRepos: Repos | null = null;
+  const browserEnabled = (): boolean => browserRepos?.settings.get(SETTING_KEYS.browserEnabled) !== "false";
+  const browserRenderer = new BrowserPageRenderer({
+    driver: browserDriver,
+    isLoggedIn: (platform) => browserRepos?.browserSessions.isLoggedIn(platform) ?? false,
+    enabled: browserEnabled,
+  });
+  /** Vault-backed username_password resolution (decrypted in-process only). */
+  const loginCredentialResolver = (repos: Repos) => {
+    const vault = (deps.vaultFactory ?? defaultVaultFactory)(repos);
+    return (platform: string): LoginCredential | null => {
+      if (!vault) return null;
+      const resolved = vault.resolve(platform, { kind: "username_password" });
+      if (!resolved) return null;
+      const username = resolved.fields.username ?? "";
+      const password = resolved.fields.password ?? "";
+      return username && password ? { credentialId: resolved.id, username, password } : null;
+    };
+  };
+  /** Session manager per job run (lightweight; the driver is shared). */
+  const sessionManagerFor = (repos: Repos): BrowserSessionManager =>
+    new BrowserSessionManager({
+      repos,
+      driver: browserDriver,
+      resolveCredential: loginCredentialResolver(repos),
+    });
+  /** Submission providers resolved for THIS job's repos: injected providers
+   * win; otherwise the Whop browser-session provider (honest status). */
+  const providersFor = (repos: Repos): Record<string, SubmissionProvider> => {
+    if (deps.submissionProviders) return deps.submissionProviders;
+    const manager = sessionManagerFor(repos);
+    return {
+      whop: new BrowserWhopSubmissionProvider({
+        repos,
+        driver: browserDriver,
+        resolveCredential: loginCredentialResolver(repos),
+        ensureLogin: (platform, opts) => manager.ensureLogin(platform, opts),
+      }),
+    };
+  };
+  /** Campaigns whose sourceUrl lives on a platform with a browser flow. */
+  const browserJoinEligible = (campaign: { source: string; sourceUrl: string | null }): boolean => {
+    if (!campaign.sourceUrl) return false;
+    try {
+      const host = new URL(campaign.sourceUrl).hostname.toLowerCase();
+      return /(^|\.)whop\.com$/.test(host);
+    } catch {
+      return false;
+    }
+  };
 
   /** Compile requirements + classify mode + build execution plan for a campaign. */
   const compileCampaignRequirements = async (
@@ -2474,7 +2550,9 @@ export function createJobHandlers(deps: JobDeps = { llm: null }): Record<string,
         sourceReference: r.sourceReference,
       }));
       const submissionPlatformName = /\bwhop\b/i.test(text) ? "whop" : null;
-      const provider = submissionPlatformName ? submissionProviders[submissionPlatformName] : undefined;
+      browserRepos = repos;
+      const jobProviders = providersFor(repos);
+      const provider = submissionPlatformName ? jobProviders[submissionPlatformName] : undefined;
       const requirements = submissionCompiler.compile({
         campaignId,
         campaignText: text,
@@ -2836,7 +2914,9 @@ export function createJobHandlers(deps: JobDeps = { llm: null }): Record<string,
 
       const campaign = repos.campaigns.getById(submission.campaignId);
       if (!campaign) return { ok: true, skipped: true, reason: "campaign not found" };
-      const provider = submission.submissionPlatform ? submissionProviders[submission.submissionPlatform] : undefined;
+      browserRepos = repos;
+      const jobProviders = providersFor(repos);
+      const provider = submission.submissionPlatform ? jobProviders[submission.submissionPlatform] : undefined;
       if (!provider || !provider.supportsStatusLookup() || !submission.externalRef) {
         return { ok: true, skipped: true, reason: `status lookup unavailable (provider=${submission.submissionPlatform ?? "none"}, externalRef=${submission.externalRef ? "present" : "absent"}) — VERIFICATION_UNAVAILABLE, never guessed` };
       }
@@ -2996,7 +3076,8 @@ export function createJobHandlers(deps: JobDeps = { llm: null }): Record<string,
       let externalRewardStatus: string | null = null;
       let externalReason: string | null = null;
       if (submission?.submissionPlatform && submission.externalRef) {
-        const provider = submissionProviders[submission.submissionPlatform];
+        browserRepos = repos;
+        const provider = providersFor(repos)[submission.submissionPlatform];
         if (provider && provider.supportsStatusLookup()) {
           const check = await provider.checkStatus(submission.externalRef);
           externalRewardStatus = check.externalStatus;
@@ -3534,12 +3615,13 @@ export function createJobHandlers(deps: JobDeps = { llm: null }): Record<string,
     },
 
     /**
-     * campaign_discovery (Phase 9): the agent finds campaigns itself. Scans
-     * the operator-configured public listing sources (Discovery page), parses
-     * real candidates and auto-creates campaigns — the normal intake →
-     * scoring → requirements chain then runs automatically. Honesty: Whop's
-     * public site is JS-rendered with an auth-only API, so Whop URLs scan
-     * EMPTY with a reason; robots.txt is always respected; nothing is fabricated.
+     * campaign_discovery (Phase 9 + Phase 10): the agent finds campaigns
+     * itself. Scans the operator-configured listing sources; when a source is
+     * a JavaScript-rendered app (static fetch extracts nothing — e.g.
+     * whop.com/discover), the page is re-rendered in the REAL browser (the
+     * operator's logged-in Whop profile when connected) and the SAME
+     * extraction + LLM-validation pipeline runs on the rendered DOM.
+     * robots.txt is always respected; nothing is fabricated.
      */
     campaign_discovery: async ({ repos, task, payload }): Promise<Record<string, unknown>> => {
       const force = payload.force === true;
@@ -3563,8 +3645,14 @@ export function createJobHandlers(deps: JobDeps = { llm: null }): Record<string,
         }
       }
       const maxCandidates = Math.max(1, Math.min(20, repos.settings.getNumber(SETTING_KEYS.discoveryMaxCandidates) ?? 5));
-      const discovery = new CampaignDiscoveryService({ llm: llmClient });
+      browserRepos = repos;
+      const browserLayerOn = repos.settings.get(SETTING_KEYS.browserEnabled) !== "false";
+      const discovery = new CampaignDiscoveryService({
+        llm: llmClient,
+        renderer: browserLayerOn ? browserRenderer : null,
+      });
       const result = await discovery.scanAll(repos, { maxCandidates });
+      await browserRenderer.closeAll().catch(() => undefined);
       repos.settings.set("discovery.last_scan_at", new Date().toISOString(), "agent:campaign_discovery");
       repos.events.emitEvent({
         eventType: "DISCOVERY_SCAN_COMPLETED",
@@ -3665,6 +3753,117 @@ export function createJobHandlers(deps: JobDeps = { llm: null }): Record<string,
         payload: { runId: run.id, candidates: candidates.length },
       });
       return { ok: true, startedRunId: run.id, candidates: candidates.length, trigger: "system:autopilot_loop" };
+    },
+
+    /**
+     * browser_login (Phase 10): sign into a platform with the OPERATOR'S OWN
+     * account (email+password from the vault) in a real browser with a
+     * persistent profile. Honest outcomes only — the session row records
+     * LOGGED_IN / NEEDS_HUMAN (CAPTCHA/OTP/2FA — never bypassed, a human
+     * checkpoint is raised) / INVALID_CREDENTIALS / SELECTOR_DRIFT /
+     * BROWSER_UNAVAILABLE. Scheduled periodically + on demand (Accounts page
+     * → Test Login).
+     */
+    browser_login: async ({ repos, task, payload }): Promise<Record<string, unknown>> => {
+      browserRepos = repos;
+      const all = payload.all === true;
+      const platforms = all
+        ? ["whop"]
+        : [String(payload.platform ?? "whop").trim().toLowerCase()];
+      const manager = sessionManagerFor(repos);
+      const results: Array<Record<string, unknown>> = [];
+      for (const platform of platforms) {
+        const outcome = await manager.ensureLogin(platform, { correlationId: task.correlationId });
+        results.push({
+          platform,
+          status: outcome.status,
+          note: outcome.note,
+          humanReason: outcome.humanReason ?? null,
+          screenshot: outcome.screenshot ?? null,
+        });
+      }
+      return { ok: true, results, statuses: Object.fromEntries(results.map((r) => [r.platform, r.status])) };
+    },
+
+    /**
+     * browser_join (Phase 10): join a Whop campaign FOR REAL with the
+     * operator's logged-in session — open the campaign page, click join,
+     * complete a FREE checkout (PAID checkouts always stop for a payment
+     * approval; nothing is ever paid automatically). Runs inside the
+     * autopilot JOIN stage for whop.com campaigns; idempotent per campaign.
+     */
+    browser_join: async ({ repos, task, payload }): Promise<Record<string, unknown>> => {
+      browserRepos = repos;
+      const campaignId = String(payload.campaignId ?? "");
+      const correlationId = task.correlationId;
+      if (!campaignId) return { ok: false, code: "VALIDATION_ERROR", reason: "no campaignId" };
+      const campaign = repos.campaigns.getById(campaignId);
+      if (!campaign) return { ok: false, code: "NOT_FOUND", reason: `campaign ${campaignId} not found` };
+      if (!campaign.sourceUrl || !browserJoinEligible(campaign)) {
+        return {
+          ok: false,
+          code: "NOT_BROWSER_CAMPAIGN",
+          reason: `Campaign "${campaign.name}" is not on a platform with a browser join flow (sourceUrl host must be whop.com; got ${campaign.sourceUrl ?? "none"}).`,
+        };
+      }
+
+      const manager = sessionManagerFor(repos);
+      // Login guard: refresh an expired session first (honest when absent).
+      const session = repos.browserSessions.get("whop");
+      if (session?.status !== "LOGGED_IN") {
+        const login = await manager.ensureLogin("whop", { correlationId });
+        if (login.status !== "OK") {
+          return {
+            ok: false,
+            code: login.status,
+            reason: `Whop login is not active — ${login.note}`,
+          };
+        }
+      }
+
+      let outcome;
+      try {
+        outcome = await manager.withPlatformPage("whop", (page) =>
+          whopJoin(page, { campaignUrl: campaign.sourceUrl!, campaignName: campaign.name }),
+        );
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        return { ok: false, code: "BROWSER_ERROR", reason: `Browser join could not run: ${message}` };
+      }
+
+      if (outcome.status === "NEEDS_HUMAN" || outcome.status === "PAID_ACTION_BLOCKED") {
+        // The session manager raises login challenges; join-time challenges
+        // raise their own checkpoint here (one live checkpoint per campaign).
+        const open = repos.humanCheckpoints.open();
+        if (!open.some((c) => c.checkpoint === "BROWSER_JOIN" && c.campaignId === campaignId)) {
+          repos.humanCheckpoints.pause({
+            campaignId,
+            taskId: null,
+            correlationId,
+            checkpoint: "BROWSER_JOIN",
+            reason: outcome.humanReason ?? "CAPTCHA_REQUIRED",
+            question: `Joining "${campaign.name}" on Whop needs a one-time human step: ${outcome.note} Run \`npm run login:whop\` (same browser profile), complete it once, then press Resume on the Autopilot page.`,
+            requiredInput: `one-time completion of the Whop join step (${outcome.humanReason ?? "challenge"})`,
+            workflowState: { campaignId, runJoinStage: true },
+          });
+        }
+        repos.notifications.notify({
+          kind: "BROWSER_JOIN_PAUSED",
+          campaignId,
+          title: "Whop join needs your action",
+          body: outcome.note,
+          severity: "warning",
+          correlationId,
+        });
+      }
+      return {
+        ok: outcome.status === "OK" || outcome.status === "ALREADY_DONE",
+        code: outcome.status,
+        reason: outcome.note,
+        alreadyMember: outcome.status === "ALREADY_DONE",
+        screenshot: outcome.screenshot ?? null,
+        priceHint: outcome.detail?.priceHint ?? null,
+      };
     },
   };
 }

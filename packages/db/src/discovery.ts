@@ -24,6 +24,8 @@ export interface ScanSummary {
   duplicates: number;
   errors: string[];
   reason?: string;
+  /** Phase 10: pages re-rendered in the real browser during this scan. */
+  rendered?: number;
 }
 
 /**

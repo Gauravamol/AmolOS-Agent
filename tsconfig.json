@@ -25,7 +25,9 @@
       "@amolos/content": ["packages/content/src/index.ts"],
       "@amolos/research": ["packages/research/src/index.ts"],
       "@amolos/operations": ["packages/operations/src/index.ts"],
-      "@amolos/submission": ["packages/submission/src/index.ts"]
+      "@amolos/submission": ["packages/submission/src/index.ts"],
+      "@amolos/browser": ["packages/browser/src/index.ts"],
+      "@amolos/credentials": ["packages/credentials/src/index.ts"]
     }
   },
   "include": ["packages/**/*", "apps/agent/**/*", "scripts/**/*", "tests/**/*"],

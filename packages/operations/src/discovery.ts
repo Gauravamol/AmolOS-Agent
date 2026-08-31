@@ -22,14 +22,13 @@
  *      so scoring → requirements → planning → generation → publishing →
  *      submission all continue automatically.
  *
- * Honesty notes (verified live 2026-09-01):
+ * Honesty notes (Phase 9, verified live 2026-09-01):
  *   - Whop's public site is a JavaScript-rendered app: whop.com/discover
- *     returns a JS shell with no server-rendered listings, sitemap.xml lists
- *     only marketing pages, and api.whop.com requires authentication
- *     (401/404). Whop URLs added as sources will therefore scan EMPTY with
- *     an honest reason — never fabricated listings. Whop campaigns still
- *     enter via the operator (one-time add) and everything after that is
- *     automatic.
+ *     returns a JS shell with no server-rendered listings. Phase 10 closes
+ *     exactly this gap: when the static fetch extracts NOTHING, the page is
+ *     re-rendered in a REAL browser (the operator's logged-in Whop profile
+ *     when connected, else an anonymous profile) and the SAME extraction
+ *     pipeline runs on the rendered DOM — nothing fabricated.
  *   - A source that yields nothing is reported as EMPTY with the most likely
  *     reason; it is never treated as success.
  */
@@ -38,6 +37,7 @@ import { extractJson } from "@amolos/core";
 import { ResourceFetcher, type LlmClient } from "@amolos/content";
 import type { Repos } from "@amolos/db";
 import type { ScanSummary } from "@amolos/db";
+import type { PageRenderer } from "@amolos/browser";
 
 // ---- deterministic HTML/JSON parsing (exported for tests) ----
 
@@ -354,6 +354,10 @@ export interface DiscoveryDeps {
   llm?: LlmClient | null;
   /** Per-fetch fetch implementation override (tests). */
   fetchImpl?: typeof fetch;
+  /** Phase 10: real-browser renderer for JavaScript-only pages (e.g.
+   * whop.com/discover). Consulted when the static fetch extracts NOTHING —
+   * the rendered HTML then flows through the SAME extraction pipeline. */
+  renderer?: PageRenderer | null;
 }
 
 const LISTING_MIME_PREFIXES = ["text/html", "application/json", "text/plain"];
@@ -368,11 +372,33 @@ export class CampaignDiscoveryService {
   private readonly fetcher: ResourceFetcher;
   private readonly llm: LlmClient | null;
   private readonly fetchImpl: typeof fetch | undefined;
+  private readonly renderer: PageRenderer | null;
 
   constructor(deps: DiscoveryDeps = {}) {
     this.fetcher = deps.fetcher ?? new ResourceFetcher();
     this.llm = deps.llm ?? null;
     this.fetchImpl = deps.fetchImpl;
+    this.renderer = deps.renderer ?? null;
+  }
+
+  /** Render a page in the real browser and extract anchors from the
+   * post-JavaScript DOM (Phase 10). Returns null when rendering is
+   * unavailable or produced nothing — the honest static result stands. */
+  private async tryRender(url: string): Promise<{ links: AnchorLink[]; pageContext: string } | null> {
+    if (!this.renderer) return null;
+    const availability = await this.renderer.available().catch(() => ({ ok: false, reason: "renderer probe failed" }));
+    if (!availability.ok) return null;
+    let rendered: Awaited<ReturnType<PageRenderer["render"]>>;
+    try {
+      rendered = await this.renderer.render(url, { timeoutMs: 45_000 });
+    } catch {
+      return null;
+    }
+    if (!rendered.ok || !rendered.html.trim()) return null;
+    const base = rendered.finalUrl || url;
+    const links = extractAnchors(rendered.html, base);
+    const meta = extractMeta(rendered.html);
+    return { links, pageContext: [meta.title, meta.description].filter(Boolean).join(" — ") };
   }
 
   /** Fetch a text/HTML/JSON resource through the SSRF-safe fetcher. */
@@ -440,6 +466,7 @@ export class CampaignDiscoveryService {
       return result;
     }
     let candidates: DiscoveryCandidate[];
+    let usedRenderer = false;
     try {
       const base = listing.finalUrl;
       let links: AnchorLink[];
@@ -451,6 +478,17 @@ export class CampaignDiscoveryService {
         links = extractAnchors(listing.body, base);
         const meta = extractMeta(listing.body);
         pageContext = [meta.title, meta.description].filter(Boolean).join(" — ");
+        // Phase 10: a JS-rendered app returns a shell with ZERO anchors —
+        // re-render the page in the REAL browser (the operator's logged-in
+        // profile when available) and re-extract from the rendered DOM.
+        if (links.length === 0) {
+          const rendered = await this.tryRender(source.url);
+          if (rendered) {
+            links = rendered.links;
+            pageContext = rendered.pageContext || pageContext;
+            usedRenderer = true;
+          }
+        }
       }
       ResourceFetcher.cleanup(listing.tempPath);
       candidates = links
@@ -473,8 +511,11 @@ export class CampaignDiscoveryService {
       result.status = "EMPTY";
       summary.reason =
         summary.found === 0
-          ? "No listing links extracted — the page is likely JavaScript-rendered (client-side app, e.g. whop.com/discover) or requires authentication. Use a server-rendered page or a public JSON API as the source."
+          ? usedRenderer
+            ? `The page was re-rendered in a real browser (${this.renderer?.name ?? "browser"}) and still yielded no listing links — the page may require a login (add the platform account on the Accounts page) or simply lists nothing right now.`
+            : "No listing links extracted — the page is likely JavaScript-rendered (client-side app, e.g. whop.com/discover) or requires authentication. Use a server-rendered page or a public JSON API as the source."
           : `No candidates matched reward signals (page context: ${listing.finalUrl}). Lower the bar by choosing a page that lists content-reward programs.`;
+      if (usedRenderer) summary.reason += " [browser-rendered]";
       return result;
     }
 
@@ -500,13 +541,30 @@ export class CampaignDiscoveryService {
         const rules = await this.robotsFor(detailUrl, robotsCache);
         detailRobotsOk = robotsAllows(rules, detailUrl);
         if (detailRobotsOk) {
-          const detail = await this.fetchText(candidate.url, { maxBytes: DETAIL_MAX_BYTES, timeoutMs: DETAIL_TIMEOUT_MS });
-          const meta = extractMeta(detail.body);
-          const text = extractText(detail.body);
-          ResourceFetcher.cleanup(detail.tempPath);
+          // Phase 10: when the listing needed a real browser (JS app), detail
+          // pages on the same site are rendered the same way; the static
+          // fetch remains the fallback when rendering fails.
+          let meta = { title: "", description: "", siteName: "" };
+          let text = "";
+          let renderedDetail = false;
+          if (usedRenderer && this.renderer) {
+            const rendered = await this.renderer.render(candidate.url, { timeoutMs: 30_000 }).catch(() => null);
+            if (rendered && rendered.ok && rendered.html) {
+              meta = extractMeta(rendered.html);
+              text = extractText(rendered.html);
+              renderedDetail = true;
+            }
+          }
+          if (!renderedDetail) {
+            const detail = await this.fetchText(candidate.url, { maxBytes: DETAIL_MAX_BYTES, timeoutMs: DETAIL_TIMEOUT_MS });
+            meta = extractMeta(detail.body);
+            text = extractText(detail.body);
+            ResourceFetcher.cleanup(detail.tempPath);
+          }
           title = meta.title || candidate.title;
           description = meta.description;
           pageText = text;
+          if (renderedDetail) summary.rendered = (summary.rendered ?? 0) + 1;
         }
       } catch (err) {
         // Honest: detail fetch failed — the campaign is still created from

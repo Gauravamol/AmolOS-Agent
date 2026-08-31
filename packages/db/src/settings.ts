@@ -33,6 +33,9 @@ export const SETTING_KEYS = {
   autopilotLoopEnabled: "autopilot.loop_enabled",
   autopilotLoopInterval: "autopilot.loop_interval_minutes",
   autopilotLoopStaleAwait: "autopilot.loop_stale_await_hours",
+  browserEnabled: "browser.enabled",
+  browserHeadless: "browser.headless",
+  browserLoginInterval: "browser.login_interval_minutes",
 } as const;
 
 export const SETTING_DEFAULTS: Record<string, string> = {
@@ -47,6 +50,9 @@ export const SETTING_DEFAULTS: Record<string, string> = {
   [SETTING_KEYS.autopilotLoopEnabled]: "true",
   [SETTING_KEYS.autopilotLoopInterval]: "30",
   [SETTING_KEYS.autopilotLoopStaleAwait]: "24",
+  [SETTING_KEYS.browserEnabled]: "true",
+  [SETTING_KEYS.browserHeadless]: "true",
+  [SETTING_KEYS.browserLoginInterval]: "30",
 };
 
 const SETTING_DESCRIPTIONS: Record<string, string> = {
@@ -70,6 +76,9 @@ const SETTING_DESCRIPTIONS: Record<string, string> = {
   [SETTING_KEYS.autopilotLoopEnabled]: "Continuously start new autopilot runs when candidates exist (true/false)",
   [SETTING_KEYS.autopilotLoopInterval]: "Minutes to wait after a run ends before the next automatic run (5-1440)",
   [SETTING_KEYS.autopilotLoopStaleAwait]: "Hours before an unanswered AWAITING_HUMAN run is cancelled so the loop can continue (1-168)",
+  [SETTING_KEYS.browserEnabled]: "Enable the real browser automation layer (platform login with your account, Whop discovery/join) (true/false)",
+  [SETTING_KEYS.browserHeadless]: "Run the automation browser headless — false only matters locally with npm run login:<platform> (true/false)",
+  [SETTING_KEYS.browserLoginInterval]: "Minutes between automatic browser login checks for connected platforms (10-1440)",
 };
 
 /**

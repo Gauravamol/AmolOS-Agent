@@ -160,7 +160,7 @@ Ye login se alag hain — **dashboard → Credentials page** use karo (`http://l
 Dashboard ke **Autopilot** page par jao aur **▶ RUN** dabao. Agent khud ye sab karega (best available campaign par):
 
 1. **Select** — best CANDIDATE campaign chunta hai (score + past lessons ke saath)
-2. **Join** — AutonomyGovernor rules ke hisaab se join (level 4 + trust/total floors clear hone par automatic)
+2. **Join** — whop.com campaign ho to agent TUMHARE logged-in browser session se REAL join karta hai (free checkout automatic, paid par approval maangta hai); doosre sources par AutonomyGovernor rules ke hisaab se join (level 4 + trust/total floors clear hone par automatic)
 3. **Requirements** — requirement doc/rules compile + research
 4. **Plan** — LLM se content strategy (video prompt ke saath)
 5. **Generate** — real Z.AI se video create
@@ -172,10 +172,46 @@ Dashboard ke **Autopilot** page par jao aur **▶ RUN** dabao. Agent khud ye sab
 **Important (honesty):**
 - **Autonomy level 4** (Settings me) chahiye full-auto ke liye — warna join/publish par manzuri maangega
 - **YouTube credential** Credentials page par add karo (upload ke liye)
-- **Whop submission** — Whop ka koi official public submission API nahi hai, is liye agent complete package + video link ready karta hai aur aakhri submit tumhe karna padta hai (agent fake success kabhi nahi dikhaata)
+- **Whop submission** — Whop ka koi official public submission API nahi hai. Ab agent tumhare logged-in browser session se campaign page par submission form dhundhta hai (milta hai to proof link wahan submit); form nahi milta to complete package ready rehta hai aur aakhri submit tumhare liye (fake success kabhi nahi)
 - Koi stage par dikkat aaye (rate limit, credential missing) → run **pause** hota hai exact instructions ke saath → problem fix karke **Resume** dabao — completed stages dobara nahi honge
 
 Agent worker **ONLINE** hona chahiye (`npm run agent` — page par status dikhta hai).
+
+---
+
+## 5b. Tumhara Apna Whop Account — Agent Tumhari ID Se Kaam Karta Hai 🔑
+
+Ab agent **tumhare personal Whop account se login karke** campaign join karta hai, discover karta hai aur proof submit karta hai — REAL browser me, tumhari email+password se:
+
+### Ek Baar Setup (5 minute)
+
+1. **Whop account me password set karo** — whop.com → Settings → password (Google/Apple sign-in wale accounts pehle password set karein)
+2. **Credentials page** → Whop → "Your Whop account login" → apni email + password daalo (AES-256 encrypted, agent turant pick karta hai — restart nahi)
+3. **Browser install** (ek baar): `npm run browser:install` — Chromium download hota hai
+4. **Accounts page** → **Test login now** dabao — agent real browser me whop.com par sign-in try karega
+5. Agar Whop **CAPTCHA / email-code / 2FA** maange — agent kabhi bypass NAHI karta. Bas terminal me chalao:
+   ```bash
+   npm run login:whop
+   ```
+   Ek browser window khulegi — **khud login complete karo (ek baar)** — session `data/browser-profiles/whop` me save ho jaati hai aur uske baad agent headless chalta rehta hai. ✅
+
+### Uske Baad Kya Automatic Hota Hai
+
+- **Join**: Whop campaign par (whop.com wala sourceUrl) agent real browser me join button dabata hai — **FREE checkout automatic**, PAID checkout kabhi nahi (payment approval checkpoint ban jaata hai)
+- **Discover**: JS-rendered listing pages (jaise whop.com pages) ab real browser me render hoke scan hoti hain — naye campaigns khud milte hain
+- **Submit**: campaign page par submission form mila to proof link wahi submit hota hai; form nahi mila to honest manual-package (pehle jaisa)
+- **Login check**: har 30 minute me session zinda hai ya nahi — expiry par khud re-login
+
+### YouTube / Instagram (Honest Note)
+
+YouTube/Instagram khud password-automation **block** karte hain (device verification + 2FA) — duniya me har real tool (Buffer, Metricool...) wahan **official API + one-time OAuth** use karta hai. Wahi yahan bhi hai: **Credentials page** par refresh token ek baar paste karo (guided steps di hain) → uske baad agent tumhare channel se automatic upload karta hai. Fake login kabhi nahi.
+
+### Kuch Bhi Galat Lage To
+
+- `Accounts` page par har platform ka **login status + last check + evidence** dikhta hai (LOGGED IN / NEEDS ONE-TIME STEP / REJECTED / BROWSER MISSING...)
+- `Checkpoints` page par pending one-time steps (CAPTCHA/OTP/payment approval) aate hain — complete karke Autopilot **Resume**
+- Screenshot evidence `data/browser-evidence/` me save hoti hai — har pause ka proof
+- Browser layer band karna ho: Settings → `browser.enabled = false`
 
 ---
 
@@ -200,6 +236,9 @@ Platform credentials (OAuth tokens, API keys, SMTP) `.env` me daalne ki zaroorat
 | `'tee' is not recognized` (`npm run dev` par) | Purana code hai — latest code lo (ye fix ho chuka hai; ab `node scripts/dev-server.mjs` chalta hai jo Windows par bhi kaam karta hai) |
 | `npm start` → `AUTH_SECRET: Required; DB_ENCRYPTION_KEY: Required; ADMIN_PASSWORD: Required` | Ye **production mode ka fail-fast** hai (self-healing sirf dev me hoti hai). Local par `npm run dev` use karo; production chahiye to pehle `npm run setup` chalao (`.env` ban jayegi), phir `npm run build && npm start` |
 | `npm start` → "production build nahi mila" | Pehle `npm run build` chalao — build `.next-prod` me banta hai, dev server ka `.next` alag rehta hai |
+| Browser layer "BROWSER MISSING" | `npm run browser:install` chalao (Chromium download hota hai, ek baar) |
+| Whop login "NEEDS ONE-TIME STEP" | `npm run login:whop` chalao, window me ek baar login/CAPTCHA/code complete karo — session persist ho jaati hai |
+| Whop login "REJECTED" | Credentials page par email/password replace karo (Whop account ka password hi hona chahiye) |
 | `Unsupported engine` / Node version error | Node.js 24+ install karo |
 | better-sqlite3 build fail (Windows) | `npm install --global windows-build-tools` ya VS Build Tools (C++ workload) |
 | Port 3000 busy | `npm run dev -- -p 3001` |

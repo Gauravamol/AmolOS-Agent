@@ -115,7 +115,7 @@ export const PLATFORM_SPECS: Record<string, PlatformSpec> = {
   whop: {
     key: "whop",
     label: "Whop",
-    note: "Official Whop API key — authenticated /user checks. (Campaign discovery/submission have no public endpoints and stay honestly unsupported.)",
+    note: "Your own Whop account: email+password drives a REAL browser login (persistent session) for campaign discovery, joining and proof submission. API keys are separate (dashboard-scoped).",
     kinds: [
       kind({
         kind: "api_key",
@@ -124,6 +124,23 @@ export const PLATFORM_SPECS: Record<string, PlatformSpec> = {
         fields: [f("api_key", "API key")],
         verifyMode: "whop",
         guidance: ["whop.com → your dashboard → Settings → API Keys → 'Generate new key'.", "Paste it here; the Verify button performs a real authenticated GET /user call."],
+      }),
+      kind({
+        kind: "username_password",
+        title: "Your Whop account login",
+        description:
+          "The email + password of YOUR Whop account. The agent signs into whop.com in a real browser with a persistent profile — campaigns are then discovered, joined and submitted as you. If Whop asks for a CAPTCHA/email-code/2FA once, you complete it in the login window (npm run login:whop) and the session persists.",
+        fields: [
+          f("username", "Whop account email", { secret: false, placeholder: "you@example.com" }),
+          f("password", "Whop account password"),
+        ],
+        verifyMode: "browser_session",
+        guidance: [
+          "Whop account me password set hona chahiye (Whop → Settings → password). Google/Apple sign-in wale accounts: pehle password set karo.",
+          "Paste email+password here — the agent picks them up immediately (no restart).",
+          "Accounts page → Test Login chalao: agent real browser me whop.com par sign-in try karega.",
+          "Agar Whop CAPTCHA / email code / 2FA maange — agent kabhi bypass NAHI karta. Ek baar `npm run login:whop` window me complete karo, session persist ho jayegi.",
+        ],
       }),
     ],
   },

@@ -15,6 +15,7 @@
     "@amolos/intelligence": "*",
     "@amolos/content": "*",
     "@amolos/research": "*",
-    "@amolos/credentials": "*"
+    "@amolos/credentials": "*",
+    "@amolos/browser": "*"
   }
 }

@@ -180,12 +180,24 @@ describe("E2E: Autopilot — one click, full pipeline", () => {
   let scheduler: Scheduler;
   let handlers: ReturnType<typeof createJobHandlers>;
 
+  /** Hermetic browser layer for tests: honestly UNAVAILABLE (no Chromium in
+   * the test env) — whop.com campaigns then pause at JOIN with the exact
+   * fix instructions, exactly like a machine without Playwright. */
+  const unavailableBrowserDriver = {
+    name: "mock-unavailable",
+    available: async () => ({ ok: false, reason: "mock driver: browser layer intentionally unavailable in tests" }),
+    open: async () => {
+      throw new Error("browser unavailable in tests");
+    },
+  };
+
   function setup(opts: { submissionProvider?: boolean } = {}) {
     handlers = createJobHandlers({
       llm: makeMockLlm(),
       media: new MediaProviderRegistry({ videoProviders: [mockVideoProvider as never] }),
       publishers: { youtube: makeMockPublisher() },
       vaultFactory: () => null,
+      browserDriver: unavailableBrowserDriver as never,
       ...(opts.submissionProvider ? { submissionProviders: { whop: new MockSubmissionProvider("accept") } } : {}),
     });
     scheduler = new Scheduler(db.repos, handlers, { workerId: "autopilot-test" });

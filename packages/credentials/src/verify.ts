@@ -266,6 +266,18 @@ export async function verifyCredential(
         checkedAt,
       };
 
+    case "browser_session":
+      // The only genuine check for an account login is the login itself — a
+      // real browser sign-in performed by the agent (browser_login job).
+      return {
+        supported: false,
+        ok: false,
+        detail:
+          "Account credentials are verified by a REAL browser login, not an HTTP call — use the Accounts page → Test Login (the agent opens the platform in a real browser with these credentials and records the honest outcome).",
+        mode: "browser_session",
+        checkedAt,
+      };
+
     case "google_oauth": {
       if (ctx.kind === "access_token" || (ctx.fields.access_token && !ctx.fields.refresh_token)) {
         const token = requireToken(ctx);
