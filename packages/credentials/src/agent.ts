@@ -13,6 +13,8 @@ import {
   YouTubeProvider,
   YouTubeAnalyticsAdapter,
   InstagramAnalyticsAdapter,
+  TikTokProvider,
+  XProvider,
   type AnalyticsAdapter,
   type PublishingProvider,
 } from "@amolos/integrations";
@@ -97,6 +99,27 @@ export async function resolvePublisher(
         };
       }
       return { unavailable: `Instagram publishing needs a Graph API access token (credential kind is ${credential.kind}).` };
+    }
+    case "tiktok": {
+      // Content Posting API needs a USER access token — app-level keys cannot post.
+      if (credential.kind === "access_token") {
+        return {
+          publisher: new TikTokProvider({ accessToken: credential.fields.access_token, fetchImpl }),
+          credentialId: credential.id,
+        };
+      }
+      return { unavailable: `TikTok publishing needs a user access token with the Content Posting API scope (credential kind is ${credential.kind}).` };
+    }
+    case "x": {
+      // POST /2/tweets + /2/media/upload need a USER-context token with
+      // tweet.write + media.write; the app-only Bearer kind is read-only.
+      if (credential.kind === "access_token") {
+        return {
+          publisher: new XProvider({ accessToken: credential.fields.access_token, fetchImpl }),
+          credentialId: credential.id,
+        };
+      }
+      return { unavailable: `X posting needs a user access token with tweet.write + media.write (credential kind is ${credential.kind}; app-only Bearer tokens are read-only).` };
     }
     default:
       return null;

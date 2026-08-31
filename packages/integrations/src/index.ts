@@ -63,6 +63,8 @@ export {
 } from "./publishing/providers.js";
 export { YouTubeProvider, type YouTubeProviderOptions } from "./publishing/youtube-provider.js";
 export { InstagramProvider, type InstagramProviderOptions } from "./publishing/instagram-provider.js";
+export { TikTokProvider, type TikTokProviderOptions } from "./publishing/tiktok-provider.js";
+export { XProvider, type XProviderOptions } from "./publishing/x-provider.js";
 export {
   YouTubeAnalyticsAdapter,
   InstagramAnalyticsAdapter,

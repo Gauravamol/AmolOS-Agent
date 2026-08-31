@@ -1,7 +1,7 @@
 import type { Repos } from "@amolos/db";
 import type { TaskRow } from "@amolos/db";
 import { SETTING_KEYS } from "@amolos/db";
-import { toAppError } from "@amolos/core";
+import { toAppError, newCorrelationId } from "@amolos/core";
 import {
   RuleExtractionEngine,
   ScoringService,
@@ -35,6 +35,8 @@ import {
   MediaProviderRegistry,
   YouTubeProvider,
   InstagramProvider,
+  TikTokProvider,
+  XProvider,
   YouTubeAnalyticsAdapter,
   InstagramAnalyticsAdapter,
   GmailReader,
@@ -73,6 +75,8 @@ import {
   loadAutonomyLevel,
   autonomyLevelName,
   AutopilotConductor,
+  CampaignDiscoveryService,
+  publishPlatformOrder,
   aggregateAudienceInsight,
 } from "@amolos/operations";
 import {
@@ -306,6 +310,12 @@ export function createJobHandlers(deps: JobDeps = { llm: null }): Record<string,
     instagram: new InstagramProvider({
       accessToken: process.env.INSTAGRAM_ACCESS_TOKEN,
       igUserId: process.env.INSTAGRAM_USER_ID,
+    }),
+    tiktok: new TikTokProvider({
+      accessToken: process.env.TIKTOK_ACCESS_TOKEN,
+    }),
+    x: new XProvider({
+      accessToken: process.env.X_ACCESS_TOKEN,
     }),
   };
   const analyticsAdapters = deps.analytics ?? {
@@ -1385,14 +1395,22 @@ export function createJobHandlers(deps: JobDeps = { llm: null }): Record<string,
           campaignId,
           payload: { assetId: asset.id, summary: `Self-evaluation PASS (overall ${evaluation.overallScore}/100)` },
         });
-        // Phase 5: chain publishing through the official platform API.
-        await repos.tasks.enqueue({
-          jobType: "publishing",
-          correlationId: task.correlationId,
-          campaignId,
-          idempotencyKey: `publish:youtube:${asset.id}`,
-          payload: { campaignId, assetId: asset.id, platform: "youtube" },
-        });
+        // Phase 9: chain publishing for EVERY campaign platform (real
+        // providers first: youtube → instagram → tiktok → x; "other" lets the
+        // publishing job report its honest UNSUPPORTED/credential status).
+        const campaignForPlatforms = repos.campaigns.getById(campaignId);
+        const campaignPlatforms = campaignForPlatforms
+          ? (JSON.parse(campaignForPlatforms.platforms) as string[])
+          : ["youtube"];
+        for (const platform of publishPlatformOrder(campaignPlatforms)) {
+          await repos.tasks.enqueue({
+            jobType: "publishing",
+            correlationId: task.correlationId,
+            campaignId,
+            idempotencyKey: `publish:${platform}:${asset.id}`,
+            payload: { campaignId, assetId: asset.id, platform },
+          });
+        }
         // Postmortem foundation (§28): INSUFFICIENT_DATA until analytics exist.
         repos.learning.savePostmortem(
           {
@@ -1618,7 +1636,7 @@ export function createJobHandlers(deps: JobDeps = { llm: null }): Record<string,
       // existing-but-unusable vault credential takes over the platform — no
       // silent fallback to legacy env providers.
       const vault = (deps.vaultFactory ?? defaultVaultFactory)(repos);
-      let publisher = publishers[platform];
+      let publisher: PublishingProvider | undefined = (publishers as Record<string, PublishingProvider | undefined>)[platform];
       let vaultCredentialId: string | null = null;
       if (vault) {
         const resolution = await resolvePublisher(vault, platform);
@@ -3513,6 +3531,140 @@ export function createJobHandlers(deps: JobDeps = { llm: null }): Record<string,
         repos.events.logError(appErr, "agent.autopilot", task.correlationId);
       });
       return { ok: true, runId, resume, spawned: true };
+    },
+
+    /**
+     * campaign_discovery (Phase 9): the agent finds campaigns itself. Scans
+     * the operator-configured public listing sources (Discovery page), parses
+     * real candidates and auto-creates campaigns — the normal intake →
+     * scoring → requirements chain then runs automatically. Honesty: Whop's
+     * public site is JS-rendered with an auth-only API, so Whop URLs scan
+     * EMPTY with a reason; robots.txt is always respected; nothing is fabricated.
+     */
+    campaign_discovery: async ({ repos, task, payload }): Promise<Record<string, unknown>> => {
+      const force = payload.force === true;
+      const enabled = repos.settings.get(SETTING_KEYS.discoveryEnabled) !== "false";
+      if (!enabled) {
+        return { ok: true, skipped: true, reason: "discovery disabled (discovery.enabled=false)" };
+      }
+      const sources = repos.discovery.listEnabled();
+      if (sources.length === 0) {
+        return { ok: true, skipped: true, reason: "No discovery sources configured — add one on the Discovery page (any public listing page or JSON API)." };
+      }
+      // Interval gating (a "Scan Now" force run bypasses it).
+      const intervalMin = Math.max(10, repos.settings.getNumber(SETTING_KEYS.discoveryInterval) ?? 60);
+      if (!force) {
+        const lastScan = repos.settings.get("discovery.last_scan_at");
+        if (lastScan) {
+          const elapsedMin = (Date.now() - Date.parse(lastScan)) / 60_000;
+          if (Number.isFinite(elapsedMin) && elapsedMin < intervalMin) {
+            return { ok: true, skipped: true, reason: `Not due yet — last scan ${Math.max(0, Math.round(elapsedMin))}m ago, interval ${intervalMin}m.` };
+          }
+        }
+      }
+      const maxCandidates = Math.max(1, Math.min(20, repos.settings.getNumber(SETTING_KEYS.discoveryMaxCandidates) ?? 5));
+      const discovery = new CampaignDiscoveryService({ llm: llmClient });
+      const result = await discovery.scanAll(repos, { maxCandidates });
+      repos.settings.set("discovery.last_scan_at", new Date().toISOString(), "agent:campaign_discovery");
+      repos.events.emitEvent({
+        eventType: "DISCOVERY_SCAN_COMPLETED",
+        actor: "agent:campaign_discovery",
+        correlationId: task.correlationId,
+        payload: {
+          scanned: result.scanned,
+          created: result.created,
+          duplicates: result.duplicates,
+          sources: result.perSource.map((s) => ({ url: s.sourceUrl, status: s.status, created: s.summary.created, duplicates: s.summary.duplicates })),
+        },
+      });
+      return {
+        ok: true,
+        scanned: result.scanned,
+        created: result.created,
+        duplicates: result.duplicates,
+        perSource: result.perSource.map((s) => ({
+          url: s.sourceUrl,
+          status: s.status,
+          summary: s.summary,
+        })),
+        campaignIds: result.perSource.flatMap((s) => s.createdCampaignIds),
+      };
+    },
+
+    /**
+     * autopilot_loop (Phase 9): CONTINUOUS operation — when the previous run
+     * has ended and candidates exist, start the next run automatically so the
+     * operator never presses RUN twice. Honesty rules:
+     *  - An AWAITING_HUMAN run is respected until it is resolved (resumed /
+     *    cancelled) or older than autopilot.loop_stale_await_hours.
+     *  - The loop never approves anything itself — autonomy gates still apply.
+     *  - A cooldown (autopilot.loop_interval_minutes) separates runs.
+     */
+    autopilot_loop: async ({ repos, task }): Promise<Record<string, unknown>> => {
+      const enabled = repos.settings.get(SETTING_KEYS.autopilotLoopEnabled) !== "false";
+      if (!enabled) {
+        return { ok: true, skipped: true, reason: "autopilot loop disabled (autopilot.loop_enabled=false)" };
+      }
+      if (repos.autopilot.hasActiveRun()) {
+        return { ok: true, skipped: true, reason: "A run is already active." };
+      }
+      const latest = repos.autopilot.latest();
+      if (latest) {
+        if (latest.status === "AWAITING_HUMAN") {
+          const staleHours = Math.max(1, repos.settings.getNumber(SETTING_KEYS.autopilotLoopStaleAwait) ?? 24);
+          const ageMs = Date.now() - Date.parse(latest.finishedAt ?? latest.updatedAt ?? latest.createdAt);
+          const ageHours = Number.isFinite(ageMs) ? ageMs / 3_600_000 : Infinity;
+          if (ageHours < staleHours) {
+            return {
+              ok: true,
+              skipped: true,
+              reason: `Last run is waiting for you (AWAITING_HUMAN, ${Math.max(0, Math.round(ageHours))}h old) — resolve it (Resume after fixing, or Cancel) so the loop can continue. It will be auto-cancelled after ${staleHours}h.`,
+            };
+          }
+          // Stale await: cancel it honestly so the loop can try a fresh run
+          // (the fresh run consults lessons from the failed attempt).
+          repos.autopilot.patch(latest.id, {
+            status: "CANCELLED",
+            summary: `Auto-cancelled by the autopilot loop: awaiting-human for ${Math.round(ageHours)}h (> ${staleHours}h limit).`,
+            finishedAt: latest.finishedAt ?? new Date().toISOString(),
+          });
+          repos.notifications.notify({
+            kind: "AUTOPILOT_LOOP_STALE_CANCEL",
+            title: "Stale autopilot run auto-cancelled",
+            body: `Run ${latest.id.slice(0, 8)} waited for human action for ${Math.round(ageHours)}h and was cancelled by the loop so a fresh run can start. Fix the blocker it reported (see the Autopilot page) to let future runs complete.`,
+            severity: "warning",
+            correlationId: task.correlationId,
+          });
+        } else if (latest.finishedAt) {
+          const cooldownMin = Math.max(5, repos.settings.getNumber(SETTING_KEYS.autopilotLoopInterval) ?? 30);
+          const elapsedMin = (Date.now() - Date.parse(latest.finishedAt)) / 60_000;
+          if (Number.isFinite(elapsedMin) && elapsedMin < cooldownMin) {
+            return { ok: true, skipped: true, reason: `Cooldown — last run ended ${Math.max(0, Math.round(elapsedMin))}m ago (interval ${cooldownMin}m).` };
+          }
+        }
+      }
+      const candidates = repos.campaigns.listByStatus("CANDIDATE");
+      if (candidates.length === 0) {
+        return {
+          ok: true,
+          skipped: true,
+          reason: "No CANDIDATE campaigns right now — discovery will add more (or add one manually); the loop continues automatically.",
+        };
+      }
+      const correlationId = newCorrelationId();
+      const run = repos.autopilot.createRun({ trigger: "system:autopilot_loop", correlationId });
+      await repos.tasks.enqueue({
+        jobType: "autopilot_start",
+        correlationId,
+        payload: { runId: run.id },
+      });
+      repos.events.emitEvent({
+        eventType: "AUTOPILOT_LOOP_STARTED_RUN",
+        actor: "agent:autopilot_loop",
+        correlationId,
+        payload: { runId: run.id, candidates: candidates.length },
+      });
+      return { ok: true, startedRunId: run.id, candidates: candidates.length, trigger: "system:autopilot_loop" };
     },
   };
 }

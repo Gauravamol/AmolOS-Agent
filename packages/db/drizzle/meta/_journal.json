@@ -57,6 +57,13 @@
       "when": 1788119529622,
       "tag": "0007_kind_zeigeist",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "6",
+      "when": 1788194356844,
+      "tag": "0008_tense_morph",
+      "breakpoints": true
     }
   ]
 }

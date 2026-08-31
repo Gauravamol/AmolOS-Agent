@@ -27,6 +27,12 @@ export const SETTING_KEYS = {
   maxDailyAiRequests: "capacity.max_daily_ai_requests",
   plannerDayStart: "planner.day_start_hour",
   plannerDayEnd: "planner.day_end_hour",
+  discoveryEnabled: "discovery.enabled",
+  discoveryInterval: "discovery.interval_minutes",
+  discoveryMaxCandidates: "discovery.max_candidates_per_scan",
+  autopilotLoopEnabled: "autopilot.loop_enabled",
+  autopilotLoopInterval: "autopilot.loop_interval_minutes",
+  autopilotLoopStaleAwait: "autopilot.loop_stale_await_hours",
 } as const;
 
 export const SETTING_DEFAULTS: Record<string, string> = {
@@ -35,6 +41,12 @@ export const SETTING_DEFAULTS: Record<string, string> = {
   [SETTING_KEYS.minTrust]: "50",
   [SETTING_KEYS.minConfidence]: "40",
   [SETTING_KEYS.autonomyLevel]: "2",
+  [SETTING_KEYS.discoveryEnabled]: "true",
+  [SETTING_KEYS.discoveryInterval]: "60",
+  [SETTING_KEYS.discoveryMaxCandidates]: "5",
+  [SETTING_KEYS.autopilotLoopEnabled]: "true",
+  [SETTING_KEYS.autopilotLoopInterval]: "30",
+  [SETTING_KEYS.autopilotLoopStaleAwait]: "24",
 };
 
 const SETTING_DESCRIPTIONS: Record<string, string> = {
@@ -52,6 +64,12 @@ const SETTING_DESCRIPTIONS: Record<string, string> = {
   [SETTING_KEYS.maxDailyAiRequests]: "Maximum LLM requests per day",
   [SETTING_KEYS.plannerDayStart]: "Daily planner window start hour (0-12)",
   [SETTING_KEYS.plannerDayEnd]: "Daily planner window end hour (13-23)",
+  [SETTING_KEYS.discoveryEnabled]: "Automatically scan discovery sources for new campaigns (true/false)",
+  [SETTING_KEYS.discoveryInterval]: "Minutes between discovery scans (10-1440)",
+  [SETTING_KEYS.discoveryMaxCandidates]: "Maximum candidate detail pages fetched per discovery scan (1-20)",
+  [SETTING_KEYS.autopilotLoopEnabled]: "Continuously start new autopilot runs when candidates exist (true/false)",
+  [SETTING_KEYS.autopilotLoopInterval]: "Minutes to wait after a run ends before the next automatic run (5-1440)",
+  [SETTING_KEYS.autopilotLoopStaleAwait]: "Hours before an unanswered AWAITING_HUMAN run is cancelled so the loop can continue (1-168)",
 };
 
 /**

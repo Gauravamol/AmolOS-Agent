@@ -25,6 +25,8 @@ const envSchema = z.object({
   GMAIL_CLIENT_ID: z.string().optional(),
   GMAIL_CLIENT_SECRET: z.string().optional(),
   WHOP_API_KEY: z.string().optional(),
+  TIKTOK_ACCESS_TOKEN: z.string().optional(),
+  X_ACCESS_TOKEN: z.string().optional(),
   YOUTUBE_ACCESS_TOKEN: z.string().optional(),
   INSTAGRAM_ACCESS_TOKEN: z.string().optional(),
   INSTAGRAM_USER_ID: z.string().optional(),

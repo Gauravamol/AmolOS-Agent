@@ -14,6 +14,7 @@ export {
   type AutopilotLessonRow,
   type AutopilotLessonCategory,
 } from "./autopilot.js";
+export { DiscoveryRepo, type DiscoverySourceRow, type ScanSummary } from "./discovery.js";
 export { CampaignRepository, type CampaignRow, type NewCampaignInput } from "./campaigns.js";
 export {
   IntelligenceRepo,
@@ -116,6 +117,7 @@ import { CampaignTaskRepo, ToolchainPlanRepo, HumanCheckpointRepo, MonetizationR
 import { CampaignSubmissionRepo, SubmissionProofRepo, RejectionAnalysisRepo, CampaignRewardRepo, CampaignCompletionRepo, CampaignPostmortemRepo, SourceReliabilityRepo, NotificationRepo } from "./submission.js";
 import { CredentialRepo } from "./credentials.js";
 import { AutopilotRepo } from "./autopilot.js";
+import { DiscoveryRepo } from "./discovery.js";
 import { StateMachineService } from "@amolos/core";
 import { createStateMachineStore } from "./state-machine-store.js";
 
@@ -154,6 +156,7 @@ export interface Repos {
   notifications: NotificationRepo;
   credentials: CredentialRepo;
   autopilot: AutopilotRepo;
+  discovery: DiscoveryRepo;
 }
 
 export function createRepos(handle: DbHandle): Repos {
@@ -194,5 +197,6 @@ export function createRepos(handle: DbHandle): Repos {
     notifications: new NotificationRepo(handle.db),
     credentials: new CredentialRepo(handle.db),
     autopilot: new AutopilotRepo(handle.db),
+    discovery: new DiscoveryRepo(handle.db),
   };
 }

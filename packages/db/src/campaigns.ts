@@ -153,4 +153,15 @@ export class CampaignRepository {
       .orderBy(campaignStateHistory.createdAt)
       .all();
   }
+
+  /** Discovery dedupe: does a campaign already exist for this source URL? */
+  getBySourceUrl(sourceUrl: string): CampaignRow | null {
+    const rows = this.db
+      .select()
+      .from(campaigns)
+      .where(eq(campaigns.sourceUrl, sourceUrl))
+      .limit(1)
+      .all();
+    return (rows[0] as CampaignRow | undefined) ?? null;
+  }
 }

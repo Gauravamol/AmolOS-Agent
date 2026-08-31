@@ -1,6 +1,6 @@
 /** Shared domain types (framework-free). */
 
-export const CAMPAIGN_SOURCES = ["manual", "whop"] as const;
+export const CAMPAIGN_SOURCES = ["manual", "whop", "discovery"] as const;
 export type CampaignSourceName = (typeof CAMPAIGN_SOURCES)[number];
 
 export const PLATFORMS = ["youtube", "instagram", "tiktok", "x", "other"] as const;
@@ -46,6 +46,7 @@ export const SCHEDULER_JOB_TYPES = [
   "daily_planning",
   "campaign_discovery",
   "campaign_refresh",
+  "autopilot_loop",
   "campaign_expiry_check",
   "campaign_scoring",
   "campaign_intake",

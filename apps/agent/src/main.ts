@@ -189,6 +189,36 @@ async function scheduleRecurring(): Promise<void> {
       payload: {},
     });
   }, 60_000).unref?.();
+
+  // Phase 9: automated campaign discovery — scans the operator-configured
+  // public listing sources. The task is idempotent per scan-interval slot
+  // (computed from the CURRENT discovery.interval_minutes setting each tick,
+  // so settings changes apply without a restart); the handler additionally
+  // checks due-ness via discovery.last_scan_at.
+  setInterval(() => {
+    const intervalMin = Math.max(10, repos.settings.getNumber("discovery.interval_minutes") ?? 60);
+    const slot = Math.floor(Date.now() / (intervalMin * 60_000));
+    const idem = `campaign_discovery:scan:${slot}`;
+    repos.tasks.enqueue({
+      jobType: "campaign_discovery",
+      correlationId: `discovery-${idem}`,
+      idempotencyKey: idem,
+      payload: {},
+    });
+  }, 60_000).unref?.();
+
+  // Phase 9: continuous autopilot loop — when the previous run ended and
+  // CANDIDATE campaigns exist, the next run starts by itself (cooldown +
+  // await-human rules enforced inside the job). Idempotent per minute.
+  setInterval(() => {
+    const idem = `autopilot_loop:${Math.floor(Date.now() / 60_000)}`;
+    repos.tasks.enqueue({
+      jobType: "autopilot_loop",
+      correlationId: `loop-${idem}`,
+      idempotencyKey: idem,
+      payload: {},
+    });
+  }, 60_000).unref?.();
 }
 void scheduleRecurring();
 

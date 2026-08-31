@@ -21,6 +21,7 @@
 import type { Repos } from "@amolos/db";
 import type { TaskRow } from "@amolos/db";
 import { AutonomyGovernor, loadAutonomyLevel, autonomyLevelName } from "./autonomy.js";
+import { publishPlatformOrder } from "./discovery.js";
 
 export const AUTOPILOT_STAGES = [
   "SELECT",
@@ -63,6 +64,8 @@ export interface AutopilotContext {
   campaignName?: string | null;
   assetId?: string | null;
   platform?: string | null;
+  /** Phase 9: platforms published to during PUBLISH (multi-platform). */
+  publishedPlatforms?: string[];
   nextStage?: AutopilotStageKey | null;
   selectedByLesson?: string | null;
 }
@@ -502,7 +505,7 @@ export class AutopilotConductor {
         kind: "FAILED",
         note: anyCampaign.length
           ? `No CANDIDATE campaigns (existing campaigns are not joinable right now — statuses: ${[...new Set(anyCampaign.map((c) => c.status))].join(", ")}). Add or re-add a campaign on the Campaigns page first.`
-          : "No campaigns in the system yet. Add a Whop campaign on the Campaigns page first (Whop exposes no public campaign-discovery API, so campaigns are entered by the operator — everything after that is automatic).",
+          : "No campaigns in the system yet. The Discovery page can scan public listing sources automatically (Whop has no public discovery API — verified live — so Whop campaigns are added once by the operator); everything after that is automatic.",
       };
     }
     const scores = this.repos.intelligence.latestScoreByCampaign();
@@ -806,47 +809,73 @@ export class AutopilotConductor {
     }
   }
 
-  /** PUBLISH: upload to the operator's own account via the official API. */
+  /** PUBLISH: upload to the operator's own accounts via official APIs — one
+   * task per campaign platform (youtube → instagram → tiktok → x priority),
+   * all results aggregated honestly. */
   private async stagePublish(): Promise<
     { kind: "DONE"; note: string } | { kind: "AWAITING_HUMAN"; note: string; resumeFrom: "PUBLISH" } | { kind: "FAILED"; note: string }
   > {
     const campaign = this.repos.campaigns.getById(this.ctx.campaignId!);
     if (!campaign) return { kind: "FAILED", note: "Campaign disappeared before publishing." };
-    const platforms = JSON.parse(campaign.platforms) as string[];
-    const platform = platforms.includes("youtube") ? "youtube" : (platforms[0] ?? "youtube");
-    this.ctx.platform = platform;
+    const platforms = publishPlatformOrder(JSON.parse(campaign.platforms) as string[]);
+    this.ctx.platform = platforms[0] ?? "youtube";
     this.patch({});
-    const { task, result } = await this.runJob(
-      "PUBLISH",
-      "publishing",
-      { campaignId: this.ctx.campaignId, assetId: this.ctx.assetId, platform },
-      `publish:${platform}:${this.ctx.assetId}`,
-      this.timeouts.PUBLISH,
-    );
-    this.stageRecord("PUBLISH").taskId = task.id;
-    if (task.state === "FAILED") {
-      return { kind: "FAILED", note: `Publishing task failed: ${task.error ?? "unknown error"}` };
+
+    const published: string[] = [];
+    const publishedUrls: string[] = [];
+    let credentialNeed: string | null = null;
+    let approvalNeed: string | null = null;
+    let hardFailure: string | null = null;
+    for (const platform of platforms) {
+      const { task, result } = await this.runJob(
+        "PUBLISH",
+        "publishing",
+        { campaignId: this.ctx.campaignId, assetId: this.ctx.assetId, platform },
+        `publish:${platform}:${this.ctx.assetId}`,
+        this.timeouts.PUBLISH,
+      );
+      this.stageRecord("PUBLISH").taskId = task.id;
+      if (task.state === "FAILED") {
+        hardFailure = `Publishing task for ${platform} failed: ${task.error ?? "unknown error"}`;
+        break;
+      }
+      const status = String(result.status ?? "unknown");
+      if (status === "PUBLISHED") {
+        published.push(platform);
+        if (result.url) publishedUrls.push(`${platform}: ${String(result.url)}`);
+      } else if (status === "REQUIRES_CREDENTIALS") {
+        credentialNeed ??= `${platform} — ${String(result.reason ?? "add a credential")}`;
+      } else if (status === "REQUIRE_HUMAN_APPROVAL") {
+        approvalNeed ??= `${platform} — ${String(result.reason ?? "autonomy gate")}`;
+      } else {
+        hardFailure ??= `Publishing to ${platform} returned status ${status}: ${String(result.reason ?? JSON.stringify(result).slice(0, 200))}`;
+      }
     }
-    const status = String(result.status ?? "unknown");
-    if (status === "PUBLISHED") {
-      const url = String(result.url ?? "");
-      return { kind: "DONE", note: `Published to ${platform}${url ? ` — ${url}` : ""} (platform post ${String(result.platformPostId ?? "n/a")}).` };
-    }
-    if (status === "REQUIRES_CREDENTIALS") {
+
+    this.ctx.publishedPlatforms = published;
+    this.patch({});
+
+    const doneNote = published.length > 0
+      ? `Published to ${published.join(", ")}${publishedUrls.length ? ` — ${publishedUrls.join(" | ")}` : ""}.`
+      : "";
+    if (credentialNeed) {
       return {
         kind: "AWAITING_HUMAN",
-        note: `Publishing to ${platform} needs credentials: ${String(result.reason ?? "add a credential")} — add the credential on the Credentials page, then press Resume (the agent picks it up instantly, no restart).`,
+        note: `${doneNote ? doneNote + " " : ""}Publishing still needs credentials: ${credentialNeed} — add the credential on the Credentials page, then press Resume (the agent picks it up instantly, no restart).`,
         resumeFrom: "PUBLISH",
       };
     }
-    if (status === "REQUIRE_HUMAN_APPROVAL") {
+    if (approvalNeed) {
       return {
         kind: "AWAITING_HUMAN",
-        note: `Publishing requires your approval (${String(result.reason ?? "autonomy gate")}) — resolve the checkpoint on the Human Checkpoints page or raise autonomy to 4 in Settings, then press Resume.`,
+        note: `${doneNote ? doneNote + " " : ""}Publishing requires your approval (${approvalNeed}) — resolve the checkpoint on the Human Checkpoints page or raise autonomy to 4 in Settings, then press Resume.`,
         resumeFrom: "PUBLISH",
       };
     }
-    return { kind: "FAILED", note: `Publishing returned status ${status}: ${String(result.reason ?? JSON.stringify(result).slice(0, 200))}` };
+    if (published.length > 0) {
+      return { kind: "DONE", note: doneNote };
+    }
+    return { kind: "FAILED", note: hardFailure ?? "Publishing produced no results." };
   }
 
   /** SUBMIT: proof collection + submission package (honest about platform APIs). */

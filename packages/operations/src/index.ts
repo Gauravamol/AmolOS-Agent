@@ -159,3 +159,25 @@ export {
   type AutopilotContext,
   type AutopilotRunResult,
 } from "./autopilot.js";
+
+// Automated campaign discovery (Phase 9): agent finds campaigns itself
+export {
+  CampaignDiscoveryService,
+  extractAnchors,
+  extractMeta,
+  extractText,
+  extractJsonListing,
+  parseRobots,
+  robotsAllows,
+  rewardSignalScore,
+  detectPlatforms,
+  detectCpmUsd,
+  PUBLISHABLE_PLATFORMS,
+  publishPlatformOrder,
+  type AnchorLink,
+  type LlmEnrichment,
+  type DiscoveryCandidate,
+  type SourceScanResult,
+  type ScanAllResult,
+  type DiscoveryDeps,
+} from "./discovery.js";

@@ -1119,3 +1119,39 @@ export const autopilotLessons = sqliteTable(
   },
   (t) => [index("autopilot_lesson_category_idx").on(t.category, t.createdAt)],
 );
+
+/**
+ * Operator-configured public listing sources for automated campaign
+ * discovery (Phase 9): a URL (HTML page or JSON API) that lists content-reward
+ * opportunities. The agent fetches it on a schedule, extracts candidates
+ * (deterministically + LLM-assisted, quote-validated), deduplicates against
+ * existing campaigns by sourceUrl and auto-creates new ones — the normal
+ * intake → scoring → requirements pipeline then runs by itself.
+ *
+ * Honesty: Whop's public site is a JavaScript-rendered app with an auth-only
+ * API (verified live 2026-09-01: JS shell, no SSR listings, sitemap has no
+ * campaigns, api.whop.com returns 401/404) — Whop URLs added here will report
+ * honestly that no listings could be extracted. Any server-rendered or JSON
+ * source works fully automatically.
+ */
+export const discoverySources = sqliteTable(
+  "discovery_sources",
+  {
+    id: text("id").primaryKey(),
+    /** Public listing URL (HTML page or JSON API endpoint). */
+    url: text("url").notNull().unique(),
+    /** Optional operator label for the dashboard. */
+    label: text("label"),
+    /** 1 = scanned on schedule, 0 = paused. */
+    enabled: integer("enabled").notNull().default(1),
+    createdBy: text("created_by"),
+    lastScanAt: text("last_scan_at"),
+    /** OK | EMPTY | ERROR | NEVER_SCANNED */
+    lastStatus: text("last_status").notNull().default("NEVER_SCANNED"),
+    /** JSON scan summary: { found, created, duplicates, errors, reason } */
+    lastSummary: text("last_summary"),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (t) => [index("discovery_source_created_idx").on(t.createdAt)],
+);
